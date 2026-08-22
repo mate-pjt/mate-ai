@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from mate_ocr.config import OcrSettings
+from mate_ai.settings import OcrSettings
 
 
 def test_local_uses_explicitly_documented_default_confidence() -> None:

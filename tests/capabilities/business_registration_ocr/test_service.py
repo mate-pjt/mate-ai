@@ -14,12 +14,18 @@ from uuid import UUID
 import pytest
 from PIL import Image, ImageDraw
 
-import mate_ocr.worker as worker_module
-from mate_ocr.config import OcrSettings
-from mate_ocr.errors import OcrFailure
-from mate_ocr.models import DocumentType, ExecutionStatus, FailureCategory, OcrExecutionRequest, OcrToken
-from mate_ocr.service import OcrExecutionService
-from mate_ocr.worker import OcrWorkerSupervisor
+import mate_ai.capabilities.business_registration_ocr.worker.supervisor as worker_module
+from mate_ai.capabilities.business_registration_ocr.contracts import (
+    DocumentType,
+    ExecutionStatus,
+    FailureCategory,
+    OcrExecutionRequest,
+    OcrToken,
+)
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.service import OcrExecutionService
+from mate_ai.capabilities.business_registration_ocr.worker.supervisor import OcrWorkerSupervisor
+from mate_ai.settings import OcrSettings
 
 
 class FixedDownloader:

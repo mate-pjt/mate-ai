@@ -5,9 +5,9 @@ import hashlib
 import httpx
 import pytest
 
-from mate_ocr.downloader import SecureDocumentDownloader
-from mate_ocr.errors import OcrFailure
-from mate_ocr.models import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.adapters.downloader import SecureDocumentDownloader
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
 
 
 @pytest.mark.asyncio

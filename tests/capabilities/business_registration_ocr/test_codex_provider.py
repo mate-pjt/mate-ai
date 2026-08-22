@@ -9,16 +9,17 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from mate_ocr.config import OcrSettings
-from mate_ocr.engine_codex import (
+import mate_ai.capabilities.business_registration_ocr.adapters.providers.codex_cli as codex_cli_module
+from mate_ai.capabilities.business_registration_ocr.adapters.providers.codex_cli import (
     CliProcessRunner,
     CliProcessTimeout,
     CodexCliBusinessRegistrationOcrEngine,
     CodexCliProcessRunner,
 )
-from mate_ocr.errors import OcrFailure
-from mate_ocr.extractor import BusinessRegistrationExtractor
-from mate_ocr.models import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.processing.extractor import BusinessRegistrationExtractor
+from mate_ai.settings import OcrSettings
 
 
 class ResultWritingRunner(CliProcessRunner):
@@ -196,8 +197,8 @@ def test_rejects_readable_result_with_an_empty_required_field() -> None:
 def test_process_deadline_kills_the_entire_codex_process_group(monkeypatch, tmp_path: Path) -> None:
     process = TimeoutProcess()
     killed: list[tuple[int, signal.Signals]] = []
-    monkeypatch.setattr("mate_ocr.engine_codex.subprocess.Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr("mate_ocr.engine_codex.os.killpg", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(codex_cli_module.subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(codex_cli_module.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
 
     with pytest.raises(CliProcessTimeout):
         CodexCliProcessRunner().run(

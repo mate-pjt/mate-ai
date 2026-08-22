@@ -6,9 +6,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from mate_ocr.config import OcrSettings
-from mate_ocr.errors import OcrFailure
-from mate_ocr.models import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.settings import OcrSettings
 
 
 class SecureDocumentDownloader:

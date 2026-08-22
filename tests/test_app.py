@@ -10,8 +10,8 @@ import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from mate_ocr.app import create_app
-from mate_ocr.models import OcrToken
+from mate_ai.app import create_app
+from mate_ai.capabilities.business_registration_ocr.contracts import OcrToken
 
 
 class FakeEngine:

@@ -28,7 +28,7 @@ export MATE_OCR_DOWNLOAD_ALLOWED_HOSTS='["localhost","127.0.0.1"]'
 export MATE_OCR_ALLOW_HTTP_DOWNLOAD=true
 export MATE_OCR_CODEX_CLI_EXECUTABLE="$CODEX_EXECUTABLE"
 
-exec "$ROOT_DIR/.venv/bin/python" -m uvicorn mate_ocr.app:create_app \
+exec "$ROOT_DIR/.venv/bin/python" -m uvicorn mate_ai.app:create_app \
   --factory \
   --host "${MATE_AI_HOST:-127.0.0.1}" \
   --port "${MATE_AI_PORT:-8100}" \

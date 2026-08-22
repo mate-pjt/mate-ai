@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mate_ocr.models import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
 
 
 class OcrFailure(Exception):

@@ -8,11 +8,12 @@ import pytest
 from PIL import Image, ImageDraw
 from pypdf import PdfWriter
 
-from mate_ocr.config import OcrSettings
-from mate_ocr.engine_paddle import PaddleOcrEngine
-from mate_ocr.errors import OcrFailure
-from mate_ocr.inspection import DocumentInspector
-from mate_ocr.models import FailureCategory
+import mate_ai.capabilities.business_registration_ocr.adapters.providers.paddle as paddle_module
+from mate_ai.capabilities.business_registration_ocr.adapters.providers.paddle import PaddleOcrEngine
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.processing.inspection import DocumentInspector
+from mate_ai.settings import OcrSettings
 
 
 class FakePipeline:
@@ -30,7 +31,7 @@ def engine_with(
     monkeypatch: pytest.MonkeyPatch,
     result: list[dict[str, Any]],
 ) -> tuple[PaddleOcrEngine, dict[str, Any], FakePipeline]:
-    monkeypatch.setattr("mate_ocr.engine_paddle.version", lambda _: "3.7.0")
+    monkeypatch.setattr(paddle_module, "version", lambda _: "3.7.0")
     captured: dict[str, Any] = {}
     pipeline = FakePipeline(result)
 

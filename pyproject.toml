@@ -3,7 +3,7 @@ requires = ["hatchling==1.28.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "mate-ocr"
+name = "mate-ai"
 version = "0.1.0"
 description = "Stateless AI capability server for Mate"
 requires-python = "==3.11.*"
@@ -31,7 +31,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mate_ocr"]
+packages = ["src/mate_ai"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

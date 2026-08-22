@@ -14,9 +14,9 @@ from typing import Final, Literal, Protocol
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from mate_ocr.config import OcrSettings
-from mate_ocr.errors import OcrFailure
-from mate_ocr.models import FailureCategory, OcrToken
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory, OcrToken
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.settings import OcrSettings
 
 _MAX_RESULT_BYTES: Final = 16 * 1024
 _ALLOWED_ENVIRONMENT_KEYS: Final = ("HOME", "CODEX_HOME", "PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
@@ -147,7 +147,7 @@ class CodexCliBusinessRegistrationOcrEngine:
 
     def load(self) -> None:
         executable = self._resolve_executable()
-        with tempfile.TemporaryDirectory(prefix="mate-ocr-codex-login-") as temporary_directory:
+        with tempfile.TemporaryDirectory(prefix="mate-ai-codex-login-") as temporary_directory:
             working_directory = Path(temporary_directory)
             try:
                 self._process_runner.run(
@@ -163,7 +163,7 @@ class CodexCliBusinessRegistrationOcrEngine:
     def recognize(self, image: Image.Image) -> list[OcrToken]:
         if self._resolved_executable is None:
             raise OcrFailure(FailureCategory.ENGINE_UNAVAILABLE)
-        with tempfile.TemporaryDirectory(prefix="mate-ocr-codex-") as temporary_directory:
+        with tempfile.TemporaryDirectory(prefix="mate-ai-codex-") as temporary_directory:
             working_directory = Path(temporary_directory)
             image_path = working_directory / "document.png"
             schema_path = working_directory / "result.schema.json"

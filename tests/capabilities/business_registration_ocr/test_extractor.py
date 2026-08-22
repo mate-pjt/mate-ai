@@ -4,9 +4,9 @@ import unicodedata
 
 import pytest
 
-from mate_ocr.errors import OcrFailure
-from mate_ocr.extractor import BusinessRegistrationExtractor
-from mate_ocr.models import FailureCategory, OcrToken
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory, OcrToken
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.processing.extractor import BusinessRegistrationExtractor
 
 
 def token(text: str, left: float, top: float, confidence: float = 0.95) -> OcrToken:
