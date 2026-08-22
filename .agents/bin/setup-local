@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+VENV_DIR="$ROOT_DIR/.venv"
+SIGNATURE_FILE="$VENV_DIR/.mate-runtime-signature"
+
+resolve_python() {
+  if [[ -n "${MATE_AI_PYTHON:-}" ]]; then
+    printf '%s\n' "$MATE_AI_PYTHON"
+  elif [[ -x /opt/homebrew/bin/python3.11 ]]; then
+    printf '%s\n' /opt/homebrew/bin/python3.11
+  elif command -v python3.11 >/dev/null 2>&1; then
+    command -v python3.11
+  else
+    echo "ERROR: Python 3.11 is required for Mate AI." >&2
+    exit 1
+  fi
+}
+
+PYTHON_EXECUTABLE="$(resolve_python)"
+"$PYTHON_EXECUTABLE" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 11) else 1)' || {
+  echo "ERROR: MATE_AI_PYTHON must point to Python 3.11." >&2
+  exit 1
+}
+
+if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+  "$PYTHON_EXECUTABLE" -m venv "$VENV_DIR"
+fi
+
+EXPECTED_SIGNATURE="$(cksum "$ROOT_DIR/pyproject.toml")"
+CURRENT_SIGNATURE=""
+if [[ -f "$SIGNATURE_FILE" ]]; then
+  IFS= read -r CURRENT_SIGNATURE < "$SIGNATURE_FILE"
+fi
+
+if [[ "$CURRENT_SIGNATURE" != "$EXPECTED_SIGNATURE" ]]; then
+  "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --editable "$ROOT_DIR"
+  printf '%s\n' "$EXPECTED_SIGNATURE" > "$SIGNATURE_FILE"
+fi

@@ -10,12 +10,16 @@ def test_local_uses_explicitly_documented_default_confidence() -> None:
     settings = OcrSettings(internal_token="t" * 32)
 
     assert settings.minimum_confidence == 0.8
+    assert settings.provider == "codex-cli"
 
 
 @pytest.mark.parametrize("environment", ["test", "production"])
 def test_deployed_environments_require_explicit_confidence(environment: str) -> None:
     with pytest.raises(ValidationError):
         OcrSettings(environment=environment, internal_token="t" * 32)
+
+    settings = OcrSettings(environment=environment, internal_token="t" * 32, minimum_confidence=0.8)
+    assert settings.provider == "paddle"
 
 
 def test_secret_is_redacted_from_settings_repr() -> None:

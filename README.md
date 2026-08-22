@@ -1,7 +1,23 @@
-# Mate OCR
+# Mate AI
 
-사업자등록증 원본을 2분짜리 단일 객체 URL로 받아 검사·판독하는 내부 전용 무상태 서비스다. DB, callback, S3 credential은 갖지 않는다.
+Mate의 AI 기능을 기능별 endpoint로 제공하는 내부 전용 FastAPI 서버다. 현재 제공하는 capability는 사업자등록증 OCR이다.
+향후 공고 첨부파일 분석·요약과 추천 기능도 같은 FastAPI application 안에 독립 endpoint와 module로 추가한다.
+
+OCR은 사업자등록증 원본을 2분짜리 단일 객체 URL로 받아 검사·판독하는 무상태 실행 경계다. DB, callback, S3 credential은 갖지 않는다.
 입력은 실제 형식 검사, EXIF 방향·RGB 정규화, 흐림 품질 gate를 통과한 뒤 OCR provider로 전달된다.
+
+## Local run
+
+Backend의 local MinIO를 먼저 실행한 뒤 host에서 AI 서버를 시작한다. 최초 실행은 저장소의 `.venv`에 Paddle이 없는 가벼운 runtime dependency만 설치한다.
+
+```bash
+.agents/bin/dev-server
+curl --fail http://127.0.0.1:8100/internal/health/ready
+```
+
+local은 로그인된 OpenAI Codex CLI를 OCR provider로 사용한다. `codex login status`가 `Logged in using ChatGPT`인지 확인할 수 있어야 하며, local OCR download URL은 host의 `localhost:9000`만 허용한다. MinIO는 AI 모델이 아니라 Backend가 원문을 보관하고 AI에 2분짜리 다운로드 URL을 제공하는 S3 호환 저장소다.
+
+`dev-server`는 GUI app처럼 제한된 PATH에서도 `~/.local/bin/codex`를 찾고, `MATE_OCR_PROVIDER=codex-cli`를 강제한다. 원본·전체 OCR text는 Codex 결과나 로그에 남기지 않고 필요한 세 필드만 구조화한다.
 
 ## Runtime
 
@@ -11,8 +27,7 @@
 - adapter는 공식 PaddleX 3.7 `OCRResult`의 `rec_texts`, `rec_scores`, `rec_polys` 계약만 읽는다.
 - PaddleX 3.7은 NumPy `<2.4`를 요구하므로 호환되는 2.3 최신 patch를 사용한다.
 - local 기본 confidence는 0.80이다. test/production은 `MATE_OCR_MINIMUM_CONFIDENCE`를 명시하지 않으면 시작하지 않는다.
-- 기본 provider는 PaddleOCR다. 로컬에서는 `MATE_OCR_PROVIDER=codex-cli`로 로그인된 Codex CLI를 선택할 수 있지만
-  test/production 설정은 시작 단계에서 거부한다. CLI는 host에서 실행하며 Docker image에 넣지 않는다.
+- local 기본 provider는 로그인된 OpenAI Codex CLI다. `test`와 `production`에서 Codex CLI를 선택하면 시작 단계에서 거부하며, 배포 runtime은 `MATE_OCR_PROVIDER=paddle`을 명시한다. CLI와 로그인 credential은 Docker image에 넣지 않는다.
 - Codex CLI 경로는 `MATE_OCR_CODEX_CLI_EXECUTABLE`, 선택 model은 `MATE_OCR_CODEX_CLI_MODEL`, 내부 deadline은
   `MATE_OCR_CODEX_CLI_TIMEOUT_SECONDS`로 지정한다. CLI 실행에는 허용된 최소 환경변수만 전달하고 결과 임시 파일은 즉시 삭제한다.
 - PDF 검사와 PaddleOCR 실행은 API 프로세스가 아닌 단일 child process에서 수행한다. 처리 제한 시간을 넘기면
@@ -35,6 +50,6 @@ python -m pytest -m paddle_smoke
 
 토큰, presigned URL, checksum, OCR text와 추출한 사업자 정보는 로그에 기록하지 않는다.
 
-Docker image는 한국어 PP-OCRv5 모델을 build 시 `/models`에 내려받는다. runtime은 내부 network에서 실행하고
+배포용 Docker image는 `paddle` optional dependency와 한국어 PP-OCRv5 모델을 build 시 `/models`에 내려받는다. 명시적 로컬 image 검증이 필요할 때만 `docker compose --profile paddle ...`을 사용하며 일반 local 실행에는 사용하지 않는다. runtime은 내부 network에서 실행하고
 모델 volume과 256MB `/tmp` 외 root filesystem은 read-only다. Apple Silicon local Docker는 운영 서버와 같은
 Linux amd64 image를 emulation하므로 실제 OCR smoke가 느릴 수 있다.

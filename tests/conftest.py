@@ -12,6 +12,7 @@ from mate_ocr.config import OcrSettings
 def settings() -> OcrSettings:
     return OcrSettings(
         environment="test",
+        provider="paddle",
         internal_token="t" * 32,
         download_allowed_hosts=frozenset({"storage.local"}),
         allow_http_download=True,
