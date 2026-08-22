@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+"$ROOT_DIR/.agents/bin/setup-local"
+
+resolve_codex() {
+  if [[ -n "${MATE_OCR_CODEX_CLI_EXECUTABLE:-}" && -x "$MATE_OCR_CODEX_CLI_EXECUTABLE" ]]; then
+    printf '%s\n' "$MATE_OCR_CODEX_CLI_EXECUTABLE"
+  elif command -v codex >/dev/null 2>&1; then
+    command -v codex
+  elif [[ -x "$HOME/.local/bin/codex" ]]; then
+    printf '%s\n' "$HOME/.local/bin/codex"
+  elif [[ -x /opt/homebrew/bin/codex ]]; then
+    printf '%s\n' /opt/homebrew/bin/codex
+  else
+    echo "ERROR: Codex CLI is required. Install it and run 'codex login'." >&2
+    exit 1
+  fi
+}
+
+CODEX_EXECUTABLE="$(resolve_codex)"
+export PYTHONUNBUFFERED=1
+export MATE_OCR_ENVIRONMENT=local
+export MATE_OCR_PROVIDER=codex-cli
+export MATE_OCR_INTERNAL_TOKEN="${MATE_OCR_INTERNAL_TOKEN:-mate-local-ocr-internal-token-0001}"
+export MATE_OCR_DOWNLOAD_ALLOWED_HOSTS='["localhost","127.0.0.1"]'
+export MATE_OCR_ALLOW_HTTP_DOWNLOAD=true
+export MATE_OCR_CODEX_CLI_EXECUTABLE="$CODEX_EXECUTABLE"
+
+exec "$ROOT_DIR/.venv/bin/python" -m uvicorn mate_ocr.app:create_app \
+  --factory \
+  --host "${MATE_AI_HOST:-127.0.0.1}" \
+  --port "${MATE_AI_PORT:-8100}" \
+  --no-access-log

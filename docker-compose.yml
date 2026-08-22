@@ -1,0 +1,39 @@
+name: mate-ai
+
+services:
+  ai:
+    profiles: ["paddle"]
+    platform: linux/amd64
+    container_name: mate-ai
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8100:8000"
+    environment:
+      MATE_OCR_ENVIRONMENT: local
+      MATE_OCR_PROVIDER: paddle
+      MATE_OCR_INTERNAL_TOKEN: ${MATE_OCR_INTERNAL_TOKEN:-mate-local-ocr-internal-token-0001}
+      MATE_OCR_DOWNLOAD_ALLOWED_HOSTS: '["host.docker.internal"]'
+      MATE_OCR_ALLOW_HTTP_DOWNLOAD: "true"
+      MATE_OCR_MINIMUM_CONFIDENCE: "0.80"
+      PADDLE_PDX_CACHE_HOME: /models
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    volumes:
+      - mate-ai-ocr-models:/models
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    cpus: 4.0
+    mem_limit: 6g
+    restart: unless-stopped
+
+volumes:
+  mate-ai-ocr-models:

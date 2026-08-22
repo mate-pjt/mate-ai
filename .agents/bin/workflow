@@ -1,0 +1,504 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT_KEY="$(printf '%s' "$ROOT_DIR" | cksum | awk '{print $1}')"
+STATE_DIR="${MATE_WORKFLOW_STATE_DIR:-/private/tmp/mate-ai-codex-state-$ROOT_KEY}"
+STATE_FILE="$STATE_DIR/current-workflow.json"
+APPROVAL_FILE="$STATE_DIR/approvals.env"
+PLAN_FILE="${MATE_IMPLEMENTATION_PLAN_FILE:-$ROOT_DIR/implementation_plan.md}"
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage:
+  .agents/bin/workflow {design|implement|test|review|inspect}
+  .agents/bin/workflow status
+  .agents/bin/workflow check
+  .agents/bin/workflow guard edit <approval-label|allowed-path> [...]
+  .agents/bin/workflow guard commit <approval-label>
+  .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]
+  .agents/bin/workflow complete step <label>
+
+Approvals are valid only for the current track, workflow, and label.
+USAGE
+}
+
+ensure_state_dir() {
+  mkdir -p "$STATE_DIR"
+  touch "$STATE_FILE" "$APPROVAL_FILE"
+}
+
+metadata_value() {
+  local key="$1"
+  [[ -f "$PLAN_FILE" ]] || return 0
+  sed -n "s/^${key}:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | tr -d '\r'
+}
+
+active_track() {
+  metadata_value "active_track"
+}
+
+branch_name() {
+  if [[ -n "${MATE_WORKFLOW_BRANCH_NAME+x}" ]]; then
+    printf '%s\n' "$MATE_WORKFLOW_BRANCH_NAME"
+    return
+  fi
+  git -C "$ROOT_DIR" branch --show-current 2>/dev/null || true
+}
+
+branch_issue_key() {
+  branch_name | grep -Eo 'MAT-[0-9]+' | head -n 1 || true
+}
+
+plan_issue_key() {
+  local key
+  key="$(metadata_value "linear_issue")"
+  if [[ -n "$key" ]]; then
+    printf '%s\n' "$key"
+    return
+  fi
+  active_track | grep -Eo 'MAT-[0-9]+' | head -n 1 || true
+}
+
+validate_branch_track() {
+  local branch_key plan_key
+  branch_key="$(branch_issue_key)"
+  plan_key="$(plan_issue_key)"
+  if [[ -n "$branch_key" && -n "$plan_key" && "$branch_key" != "$plan_key" ]]; then
+    echo "ERROR: branch and implementation plan identify different Linear issues: branch=$branch_key plan=$plan_key" >&2
+    exit 1
+  fi
+}
+
+plan_is_blocked() {
+  local readiness phase
+  readiness="$(metadata_value "readiness")"
+  phase="$(metadata_value "phase")"
+  [[ "$readiness" == "blocked" || "$phase" == blocked-* ]]
+}
+
+approval_value() {
+  local key="$1"
+  grep -E "^${key}=" "$APPROVAL_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- || true
+}
+
+set_approval() {
+  local key="$1"
+  local value="$2"
+  local tmp="$APPROVAL_FILE.tmp"
+  grep -Ev "^${key}=" "$APPROVAL_FILE" > "$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  mv "$tmp" "$APPROVAL_FILE"
+}
+
+clear_transient_approvals() {
+  local tmp="$APPROVAL_FILE.tmp"
+  grep -E '^PLAN_' "$APPROVAL_FILE" > "$tmp" 2>/dev/null || true
+  mv "$tmp" "$APPROVAL_FILE"
+}
+
+current_state_value() {
+  local key="$1"
+  [[ -s "$STATE_FILE" ]] || return 0
+  sed -n "s/.*\"${key}\": \"\([^\"]*\)\".*/\1/p" "$STATE_FILE" | head -n 1
+}
+
+current_workflow() {
+  current_state_value "workflow"
+}
+
+current_state_track() {
+  current_state_value "active_track"
+}
+
+approval_matches() {
+  local prefix="$1"
+  local expected_workflow="$2"
+  local expected_label="$3"
+  local track
+  track="$(active_track)"
+
+  [[ -n "$track" ]] || return 1
+  [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
+  [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
+  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]] || return 1
+  [[ "$(approval_value "${prefix}_LABEL")" == "$expected_label" ]]
+}
+
+approval_is_current() {
+  local prefix="$1"
+  local expected_workflow="$2"
+  local track
+  track="$(active_track)"
+
+  [[ -n "$track" ]] || return 1
+  [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
+  [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
+  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]]
+}
+
+has_scoped_plan_approval() {
+  local track
+  track="$(active_track)"
+  [[ -n "$track" ]] || return 1
+  [[ "$(approval_value PLAN_APPROVED)" == "true" ]] || return 1
+  [[ "$(approval_value PLAN_TRACK)" == "$track" ]]
+}
+
+plan_is_approved() {
+  local status phase
+  status="$(metadata_value "status")"
+  phase="$(metadata_value "phase")"
+  if [[ -n "$status" ]]; then
+    [[ "$status" == "approved" ]]
+    return
+  fi
+  [[ "$phase" == "approved" ]] || has_scoped_plan_approval
+}
+
+plan_is_ready() {
+  local readiness
+  plan_is_approved || return 1
+  plan_is_blocked && return 1
+  readiness="$(metadata_value "readiness")"
+  [[ -z "$readiness" || "$readiness" == "ready" || "$readiness" == "ready-for-implementation" ]]
+}
+
+workflow_contract() {
+  local workflow="$1"
+
+  case "$workflow" in
+    design)
+      TITLE="기능 설계"
+      FILE=".agents/workflows/design.md"
+      PHASE="interviewing"
+      SKILLS="design-first-gate, grill-me, ai-service-architect, api-design-principles, security-auditor, to-issues"
+      GATES="요구사항과 tradeoff를 합의하고 merge-safe child PR slice와 issue-specific plan을 승인받는다."
+      VALIDATION="각 child의 standalone merge, test, review, rollback 가능성을 대조한다."
+      ;;
+    implement)
+      TITLE="코드 개발"
+      FILE=".agents/workflows/implement.md"
+      PHASE="slice-planning"
+      SKILLS="agile-task-slicer, mate-ai-conventions-check, code-refactoring-refactor-clean, implementation-self-audit, diagnose, error-recovery"
+      GATES="전체 coding step과 구현 전략을 먼저 승인받는다. 각 coding step은 상세 전략과 피드백을 다시 승인받아 해당 step label로만 편집하고, focused validation·완료 보고 뒤 승인을 만료한 다음 step에서 다시 대기한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
+      VALIDATION="각 coding step의 focused test 또는 compile check와 최종 implementation self-audit을 실행한다."
+      ;;
+    test)
+      TITLE="테스트 생성"
+      FILE=".agents/workflows/test.md"
+      PHASE="matrix-planning"
+      SKILLS="unit-testing-test-generate, python-test-implementer, qa-test-reviewer, diagnose, error-recovery"
+      GATES="승인된 계약과 risk checks로 PR-slice matrix를 만들고 반례·경계·오류 시나리오를 연결한다. 승인된 matrix label로 테스트를 편집한다."
+      VALIDATION="승인된 PR-slice matrix의 focused command를 실행한다."
+      ;;
+    review)
+      TITLE="코드 및 테스트 리뷰"
+      FILE=".agents/workflows/review.md"
+      PHASE="reviewing"
+      SKILLS="code-review-ai-ai-review, code-refactoring-refactor-clean, mate-ai-conventions-check, api-design-principles, security-auditor, qa-test-reviewer"
+      GATES="실제 diff와 변경된 production 타입 전체를 필수 Skill 관점으로 독립 검토하고 path:line finding과 최종 요약을 만든다. Finding 수정은 승인 label로 적용한다."
+      VALIDATION="수정된 finding의 focused validation과 review 관점을 갱신한다."
+      ;;
+    inspect)
+      TITLE="품질 검사 및 커밋 준비"
+      FILE=".agents/workflows/inspect.md"
+      PHASE="qc"
+      SKILLS="diagnose, error-recovery, git-commit-formatter"
+      GATES="Pre-PR full QC와 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
+      VALIDATION="python -m pytest -m 'not paddle_smoke' && ruff check . && docker compose config --quiet"
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+
+  [[ -f "$ROOT_DIR/$FILE" ]] || {
+    echo "ERROR: workflow file not found: $FILE" >&2
+    exit 1
+  }
+}
+
+start_workflow() {
+  local workflow="$1"
+  local track=""
+  ensure_state_dir
+  workflow_contract "$workflow"
+  if [[ "$workflow" == "design" ]]; then
+    : > "$APPROVAL_FILE"
+  else
+    clear_transient_approvals
+  fi
+
+  if [[ "$workflow" != "design" ]]; then
+    track="$(active_track)"
+    [[ -n "$track" ]] || {
+      echo "ERROR: implementation_plan.md requires active_track metadata." >&2
+      exit 1
+    }
+    validate_branch_track
+  fi
+
+  if [[ "$workflow" == "implement" ]] && ! plan_is_ready; then
+    cat >&2 <<'ERROR'
+ERROR: implement workflow requires an approved and ready implementation_plan.md.
+
+Use exact metadata for new plans:
+  status: approved
+  readiness: ready
+
+Blocked plans must use `readiness: blocked`.
+ERROR
+    exit 1
+  fi
+
+  cat > "$STATE_FILE" <<STATE
+{
+  "workflow": "$workflow",
+  "phase": "$PHASE",
+  "title": "$TITLE",
+  "workflow_file": "$FILE",
+  "required_skills": "$SKILLS",
+  "active_track": "$track"
+}
+STATE
+
+  cat <<REPORT
+============================================
+MATE WORKFLOW PREFLIGHT
+============================================
+workflow: $workflow
+phase: $PHASE
+active track: ${track:-set-after-design}
+read: $FILE
+first action: .agents/bin/refresh-rules
+skills: $SKILLS
+gate: $GATES
+validation: $VALIDATION
+
+Read the workflow file, then use the smallest relevant context.
+Run .agents/bin/workflow guard edit ... immediately before edits.
+============================================
+REPORT
+}
+
+status() {
+  ensure_state_dir
+  echo "state: $STATE_FILE"
+  [[ -s "$STATE_FILE" ]] && sed -n '1,120p' "$STATE_FILE" || echo "No active workflow state."
+  echo
+  echo "approvals: $APPROVAL_FILE"
+  [[ -s "$APPROVAL_FILE" ]] && sed -n '1,120p' "$APPROVAL_FILE" || echo "No approvals recorded."
+}
+
+check_workflow() {
+  local workflow state_track plan_track
+  ensure_state_dir
+  workflow="$(current_workflow)"
+  state_track="$(current_state_track)"
+  plan_track="$(active_track)"
+
+  case "$workflow" in
+    design|implement|test|review|inspect) ;;
+    *)
+      echo "ERROR: no valid active workflow. Start one with .agents/bin/workflow {design|implement|test|review|inspect}." >&2
+      exit 1
+      ;;
+  esac
+
+  if [[ "$workflow" != "design" && "$state_track" != "$plan_track" ]]; then
+    echo "ERROR: active track changed after workflow start: state=$state_track plan=$plan_track" >&2
+    exit 1
+  fi
+
+  if [[ "$workflow" == "implement" ]] && ! plan_is_ready; then
+    echo "ERROR: implementation plan is not approved and ready." >&2
+    exit 1
+  fi
+
+  echo "Workflow check passed: workflow=$workflow track=${state_track:-design}"
+}
+
+design_path_allowed() {
+  local path="$1"
+  case "$path" in
+    implementation_plan.md|"$PLAN_FILE"|../mate-docs/llms.md|../mate-docs/docs/*|"$ROOT_DIR"/../mate-docs/llms.md|"$ROOT_DIR"/../mate-docs/docs/*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+guard_edit() {
+  local workflow label path
+  ensure_state_dir
+  workflow="$(current_workflow)"
+
+  if [[ "${ALLOW_HARNESS_EDIT:-false}" == "true" ]]; then
+    echo "Edit guard passed for harness maintenance."
+    return 0
+  fi
+
+  check_workflow >/dev/null
+
+  case "$workflow" in
+    design)
+      [[ $# -gt 0 ]] || {
+        echo "ERROR: design edit guard requires target paths." >&2
+        exit 1
+      }
+      for path in "$@"; do
+        design_path_allowed "$path" || {
+          echo "ERROR: design workflow may edit only implementation_plan.md and mate-docs long-term documents: $path" >&2
+          exit 1
+        }
+      done
+      ;;
+    implement)
+      label="${1:-}"
+      approval_is_current STRATEGY implement || {
+        echo "ERROR: implement edit requires the current track's approved overall strategy." >&2
+        exit 1
+      }
+      approval_matches STEP implement "$label" || {
+        echo "ERROR: implement edit requires the current track's approved coding-step label." >&2
+        exit 1
+      }
+      ;;
+    test)
+      label="${1:-}"
+      approval_matches MATRIX test "$label" || {
+        echo "ERROR: test edit requires the current track's approved matrix label." >&2
+        exit 1
+      }
+      ;;
+    review)
+      label="${1:-}"
+      approval_matches REVIEW_FIXES review "$label" || {
+        echo "ERROR: review edit requires the current track's approved finding label." >&2
+        exit 1
+      }
+      ;;
+    inspect)
+      echo "ERROR: inspect workflow does not edit files." >&2
+      exit 1
+      ;;
+  esac
+
+  echo "Edit guard passed: workflow=$workflow track=$(active_track)"
+}
+
+guard_commit() {
+  local label="${1:-}"
+  ensure_state_dir
+  check_workflow >/dev/null
+  [[ "$(current_workflow)" == "inspect" ]] || {
+    echo "ERROR: commit guard is available only in inspect workflow." >&2
+    exit 1
+  }
+  approval_matches COMMIT inspect "$label" || {
+    echo "ERROR: commit/push/PR requires the current track's approved commit label." >&2
+    exit 1
+  }
+  echo "Commit guard passed: track=$(active_track) label=$label"
+}
+
+approve() {
+  local target="${1:-}"
+  local label="${2:-}"
+  local workflow prefix expected track
+  ensure_state_dir
+  workflow="$(current_workflow)"
+  track="$(active_track)"
+  [[ -n "$track" ]] || {
+    echo "ERROR: approve requires active_track metadata in implementation_plan.md." >&2
+    exit 1
+  }
+
+  case "$target" in
+    plan) expected="design"; prefix="PLAN"; label="${label:-$track}" ;;
+    strategy) expected="implement"; prefix="STRATEGY" ;;
+    step) expected="implement"; prefix="STEP" ;;
+    matrix) expected="test"; prefix="MATRIX" ;;
+    review-fixes) expected="review"; prefix="REVIEW_FIXES" ;;
+    commit) expected="inspect"; prefix="COMMIT" ;;
+    *)
+      echo "Usage: .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]" >&2
+      exit 2
+      ;;
+  esac
+
+  [[ "$workflow" == "$expected" ]] || {
+    echo "ERROR: $target approval belongs to $expected workflow, not $workflow." >&2
+    exit 1
+  }
+  [[ -n "$label" && "$label" =~ ^[A-Za-z0-9._:-]+$ ]] || {
+    echo "ERROR: approval label is required and may contain letters, numbers, dot, colon, underscore, or hyphen." >&2
+    exit 1
+  }
+
+  if [[ "$target" == "step" ]] && ! approval_is_current STRATEGY implement; then
+    echo "ERROR: coding-step approval requires the current track's approved overall strategy." >&2
+    exit 1
+  fi
+  if [[ "$target" == "strategy" ]]; then
+    set_approval STEP_APPROVED false
+  fi
+
+  set_approval "${prefix}_APPROVED" true
+  set_approval "${prefix}_TRACK" "$track"
+  set_approval "${prefix}_WORKFLOW" "$expected"
+  set_approval "${prefix}_LABEL" "$label"
+  echo "Approval recorded: target=$target track=$track workflow=$expected label=$label"
+}
+
+complete_step() {
+  local label="${1:-}"
+  ensure_state_dir
+  check_workflow >/dev/null
+  [[ "$(current_workflow)" == "implement" ]] || {
+    echo "ERROR: coding-step completion belongs to implement workflow." >&2
+    exit 1
+  }
+  approval_matches STEP implement "$label" || {
+    echo "ERROR: coding-step completion requires the current approved step label." >&2
+    exit 1
+  }
+
+  set_approval STEP_APPROVED false
+  set_approval STEP_COMPLETED_LABEL "$label"
+  echo "Coding step completed: track=$(active_track) label=$label; edit approval expired."
+}
+
+main() {
+  local command="${1:-}"
+  case "$command" in
+    start)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      start_workflow "$2"
+      ;;
+    design|implement|test|review|inspect) start_workflow "$command" ;;
+    status) status ;;
+    check) check_workflow ;;
+    guard)
+      case "${2:-}" in
+        edit) shift 2; guard_edit "$@" ;;
+        commit) shift 2; guard_commit "$@" ;;
+        *) usage; exit 2 ;;
+      esac
+      ;;
+    approve) shift; approve "$@" ;;
+    complete)
+      case "${2:-}" in
+        step) shift 2; complete_step "$@" ;;
+        *) usage; exit 2 ;;
+      esac
+      ;;
+    *) usage; exit 2 ;;
+  esac
+}
+
+main "$@"

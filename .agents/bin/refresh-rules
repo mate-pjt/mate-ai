@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cat <<'EOF'
+MATE AI rule refresh
+
+Required checks before acting:
+- Run `.agents/bin/workflow check` when workflow state is unclear.
+- Read the active workflow first and open each required skill only when its step begins.
+- Keep context to the active Linear child, approved plan, actual diff, focused tests, and relevant contracts.
+- Use Python 3.11 and the versions pinned in pyproject.toml.
+
+Mate AI invariants:
+- One FastAPI application exposes capability-specific endpoints; do not add a generic model switch API.
+- Local runtime uses the signed-in OpenAI Codex CLI on the host; Paddle belongs to the explicit deployment-image boundary.
+- Backend owns durable product workflow and persistence; Mate AI returns structured execution results.
+- Keep HTTP models, application orchestration, provider adapters, and model worker resource ownership separate.
+- Never log tokens, presigned URLs, checksums, source documents, OCR text, or extracted personal data.
+- Run ordinary pytest and ruff checks before broader Docker validation.
+- Do not run paddle_smoke without explicit user approval.
+- Other Mate repositories are read-only contract references; edit them only in their own Linear slice.
+- Before handoff, complete implementation self-audit and resolve every FAIL.
+EOF

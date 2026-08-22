@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
-import fitz
+import pymupdf
 from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject
@@ -76,7 +76,7 @@ class DocumentInspector:
             if len(reader.pages) != 1:
                 raise OcrFailure(FailureCategory.UNSUPPORTED_ACTUAL_TYPE)
             self._reject_unsafe_pdf(reader)
-            document = fitz.open(stream=body, filetype="pdf")
+            document = pymupdf.open(stream=body, filetype="pdf")
             try:
                 if document.page_count != 1:
                     raise OcrFailure(FailureCategory.UNSUPPORTED_ACTUAL_TYPE)
@@ -85,7 +85,7 @@ class DocumentInspector:
                 projected_width = max(1, round(page.rect.width * scale))
                 projected_height = max(1, round(page.rect.height * scale))
                 self._validate_dimensions(projected_width, projected_height, require_minimum=False)
-                pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
                 self._validate_dimensions(pixmap.width, pixmap.height, require_minimum=False)
                 image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
                 image.load()

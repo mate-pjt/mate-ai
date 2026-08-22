@@ -12,7 +12,7 @@ class OcrSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MATE_OCR_", extra="ignore")
 
     environment: Literal["local", "test", "production"] = "local"
-    provider: Literal["paddle", "codex-cli"] = "paddle"
+    provider: Literal["paddle", "codex-cli"] | None = None
     internal_token: SecretStr = Field(min_length=32)
     download_allowed_hosts: frozenset[str] = frozenset({"localhost", "127.0.0.1"})
     allow_http_download: bool = False
@@ -36,6 +36,8 @@ class OcrSettings(BaseSettings):
     @model_validator(mode="after")
     def validate_environment_policy(self) -> OcrSettings:
         """local만 0.80 기본값을 허용하고 배포 환경은 명시적 임계값을 요구한다."""
+        if self.provider is None:
+            self.provider = "codex-cli" if self.environment == "local" else "paddle"
         if not self.download_allowed_hosts or any(not host.strip() for host in self.download_allowed_hosts):
             raise ValueError("download host allowlist가 필요합니다")
         if self.download_timeout_seconds >= self.request_timeout_seconds:

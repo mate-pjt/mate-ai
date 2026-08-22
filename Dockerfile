@@ -17,7 +17,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN python -m pip install --no-cache-dir . \
+RUN python -m pip install --no-cache-dir '.[paddle]' \
     && python -c "from paddleocr import PaddleOCR; PaddleOCR(lang='korean', ocr_version='PP-OCRv5', use_doc_orientation_classify=True, use_doc_unwarping=False, use_textline_orientation=True)" \
     && chown -R 10001:10001 /models
 
