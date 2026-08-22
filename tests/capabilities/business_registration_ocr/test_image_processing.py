@@ -5,9 +5,9 @@ from io import BytesIO
 import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
-from mate_ocr.errors import OcrFailure
-from mate_ocr.image_processing import DocumentImagePreprocessor
-from mate_ocr.models import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.processing.image_processing import DocumentImagePreprocessor
 
 
 @pytest.mark.parametrize(

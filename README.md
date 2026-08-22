@@ -6,6 +6,30 @@ Mate의 AI 기능을 기능별 endpoint로 제공하는 내부 전용 FastAPI �
 OCR은 사업자등록증 원본을 2분짜리 단일 객체 URL로 받아 검사·판독하는 무상태 실행 경계다. DB, callback, S3 credential은 갖지 않는다.
 입력은 실제 형식 검사, EXIF 방향·RGB 정규화, 흐림 품질 gate를 통과한 뒤 OCR provider로 전달된다.
 
+## Architecture
+
+`mate_ai.app`은 FastAPI application과 capability lifecycle만 조립한다. 사업자등록증 OCR은
+`mate_ai.capabilities.business_registration_ocr` 아래에서 다음 책임으로 분리한다.
+
+```text
+HTTP API
+  → application service
+  → download / worker port
+  → isolated worker process
+  → Codex CLI 또는 Paddle provider
+  → document inspection / image processing / field extraction
+```
+
+- `api.py`: 내부 인증 뒤 path/body identity와 readiness를 확인하고 application을 호출한다.
+- `contracts.py`: Backend와 공유하는 JSON 요청·응답 및 OCR token 계약을 고정한다.
+- `service.py`: download, worker 실행, 실패 응답과 결과 digest 생성을 조율한다.
+- `ports.py`: application과 downloader·provider·worker 사이의 기술 중립 경계다.
+- `adapters/`: 허용 URL download와 Codex CLI·Paddle provider 구현이다.
+- `processing/`: 문서 형식 검사, 이미지 보정과 사업자 필드 추출 규칙이다.
+- `worker/`: IPC contract, child process 처리, spawn·감시·재시작·종료를 분리한다.
+
+향후 요약과 추천은 같은 FastAPI application의 별도 capability package와 업무 의미가 드러나는 endpoint로 추가한다.
+
 ## Local run
 
 Backend의 local MinIO를 먼저 실행한 뒤 host에서 AI 서버를 시작한다. 최초 실행은 저장소의 `.venv`에 Paddle이 없는 가벼운 runtime dependency만 설치한다.

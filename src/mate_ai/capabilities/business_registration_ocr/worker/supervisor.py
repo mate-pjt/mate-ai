@@ -3,29 +3,41 @@ from __future__ import annotations
 import asyncio
 import logging
 import multiprocessing
-import signal
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
 from multiprocessing.connection import Connection
 from multiprocessing.context import BaseContext
 from multiprocessing.process import BaseProcess
 from typing import Final
 
-from mate_ocr.config import OcrSettings
-from mate_ocr.engine import OcrEngine
-from mate_ocr.errors import OcrFailure
-from mate_ocr.extractor import BusinessRegistrationExtractor
-from mate_ocr.image_processing import DocumentImagePreprocessor
-from mate_ocr.inspection import DocumentInspector
-from mate_ocr.models import BusinessRegistrationFields, FailureCategory
+from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.ports import OcrProcessingResult
+from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
+    FAILED as _FAILED,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
+    READY as _READY,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
+    SHUTDOWN as _SHUTDOWN,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
+    SUCCEEDED as _SUCCEEDED,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
+    EngineFactory,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.process import (
+    send_execute as _send_execute,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.process import (
+    send_safely as _send_safely,
+)
+from mate_ai.capabilities.business_registration_ocr.worker.process import (
+    worker_main as _worker_main,
+)
+from mate_ai.settings import OcrSettings
 
-_READY: Final = "ready"
-_LOAD_FAILED: Final = "load_failed"
-_EXECUTE: Final = "execute"
-_SUCCEEDED: Final = "succeeded"
-_FAILED: Final = "failed"
-_SHUTDOWN: Final = "shutdown"
 _WORKER_RESTART_FAILURES: Final = frozenset(
     {
         FailureCategory.ENGINE_UNAVAILABLE,
@@ -33,112 +45,7 @@ _WORKER_RESTART_FAILURES: Final = frozenset(
     }
 )
 
-EngineFactory = Callable[[], OcrEngine]
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class EngineInstanceFactory:
-    """테스트에서 주입한 가벼운 engine을 spawn worker 안에서 돌려준다."""
-
-    engine: OcrEngine
-
-    def __call__(self) -> OcrEngine:
-        return self.engine
-
-
-@dataclass(frozen=True)
-class WorkerExecutionResult:
-    detected_content_type: str
-    page_count: int
-    engine: str
-    engine_version: str
-    model_version: str
-    fields: BusinessRegistrationFields
-
-
-def _worker_main(connection: Connection, settings: OcrSettings, engine_factory: EngineFactory) -> None:
-    """민감 문서의 parser와 OCR native runtime을 API 프로세스 밖에서 실행한다."""
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        engine = engine_factory()
-        inspector = DocumentInspector(settings)
-        image_preprocessor = DocumentImagePreprocessor(settings)
-        extractor = BusinessRegistrationExtractor()
-        engine.load()
-    except BaseException:
-        _send_safely(connection, (_LOAD_FAILED,))
-        connection.close()
-        return
-
-    if not _send_safely(connection, (_READY,)):
-        connection.close()
-        return
-
-    try:
-        while True:
-            try:
-                command = connection.recv()
-            except (EOFError, OSError):
-                return
-            if not isinstance(command, tuple) or not command:
-                return
-            if command[0] == _SHUTDOWN:
-                return
-            if command[0] != _EXECUTE or len(command) != 3:
-                return
-
-            _, content_type, expected_body_size = command
-            if (
-                not isinstance(content_type, str)
-                or not isinstance(expected_body_size, int)
-                or expected_body_size < 0
-                or expected_body_size > settings.max_download_bytes
-            ):
-                return
-            try:
-                body = connection.recv_bytes(maxlength=settings.max_download_bytes)
-            except (EOFError, OSError):
-                return
-            if len(body) != expected_body_size:
-                return
-            try:
-                prepared = inspector.inspect(body, content_type)
-                processed = image_preprocessor.process(prepared.image)
-                tokens = engine.recognize(processed.image)
-                fields = extractor.extract(tokens, float(settings.minimum_confidence))
-                response = (
-                    _SUCCEEDED,
-                    WorkerExecutionResult(
-                        detected_content_type=prepared.detected_content_type,
-                        page_count=prepared.page_count,
-                        engine=engine.name,
-                        engine_version=engine.engine_version,
-                        model_version=engine.model_version,
-                        fields=fields,
-                    ),
-                )
-            except OcrFailure as failure:
-                response = (_FAILED, failure.category.value)
-            except BaseException:
-                response = (_FAILED, FailureCategory.INTERNAL_ERROR.value)
-            if not _send_safely(connection, response):
-                return
-    finally:
-        connection.close()
-
-
-def _send_safely(connection: Connection, message: tuple[object, ...]) -> bool:
-    try:
-        connection.send(message)
-        return True
-    except (BrokenPipeError, EOFError, OSError):
-        return False
-
-
-def _send_execute(connection: Connection, body: bytes, content_type: str) -> None:
-    connection.send((_EXECUTE, content_type, len(body)))
-    connection.send_bytes(body)
 
 
 async def _wait_until_readable(file_descriptor: int, timeout_seconds: float | None) -> bool:
@@ -247,7 +154,7 @@ class OcrWorkerSupervisor:
                 return False
         return True
 
-    async def execute(self, body: bytes, content_type: str) -> WorkerExecutionResult:
+    async def execute(self, body: bytes, content_type: str) -> OcrProcessingResult:
         async with self._operation_lock:
             if not self.ready or self._connection is None:
                 raise OcrFailure(FailureCategory.ENGINE_UNAVAILABLE)
@@ -277,7 +184,7 @@ class OcrWorkerSupervisor:
             if response is None:
                 await self._restart_after_failure()
                 raise OcrFailure(FailureCategory.PROCESSING_TIMEOUT)
-            if len(response) == 2 and response[0] == _SUCCEEDED and isinstance(response[1], WorkerExecutionResult):
+            if len(response) == 2 and response[0] == _SUCCEEDED and isinstance(response[1], OcrProcessingResult):
                 return response[1]
             if len(response) == 2 and response[0] == _FAILED:
                 try:
@@ -313,7 +220,7 @@ class OcrWorkerSupervisor:
         process = self._context.Process(
             target=_worker_main,
             args=(child_connection, self._settings, self._engine_factory),
-            name="mate-ocr-worker",
+            name="mate-ai-business-registration-ocr-worker",
         )
         try:
             process.start()

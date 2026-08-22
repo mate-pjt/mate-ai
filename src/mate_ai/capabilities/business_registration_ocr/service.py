@@ -5,16 +5,15 @@ import hashlib
 import json
 import time
 
-from mate_ocr.config import OcrSettings
-from mate_ocr.downloader import SecureDocumentDownloader
-from mate_ocr.errors import OcrFailure
-from mate_ocr.models import (
+from mate_ai.capabilities.business_registration_ocr.contracts import (
     ExecutionStatus,
     FailureCategory,
     OcrExecutionRequest,
     OcrExecutionResponse,
 )
-from mate_ocr.worker import OcrWorkerSupervisor
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.ports import DocumentDownloader, OcrWorker
+from mate_ai.settings import OcrSettings
 
 
 class OcrExecutionService:
@@ -23,8 +22,8 @@ class OcrExecutionService:
     def __init__(
         self,
         settings: OcrSettings,
-        downloader: SecureDocumentDownloader,
-        worker: OcrWorkerSupervisor,
+        downloader: DocumentDownloader,
+        worker: OcrWorker,
     ) -> None:
         self._settings = settings
         self._downloader = downloader

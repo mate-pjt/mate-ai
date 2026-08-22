@@ -5,7 +5,7 @@ from io import BytesIO
 import pytest
 from PIL import Image, ImageDraw
 
-from mate_ocr.config import OcrSettings
+from mate_ai.settings import OcrSettings
 
 
 @pytest.fixture

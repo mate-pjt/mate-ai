@@ -6,8 +6,13 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Protocol
 
-from mate_ocr.errors import OcrFailure
-from mate_ocr.models import BusinessRegistrationFields, ExtractedField, FailureCategory, OcrToken
+from mate_ai.capabilities.business_registration_ocr.contracts import (
+    BusinessRegistrationFields,
+    ExtractedField,
+    FailureCategory,
+    OcrToken,
+)
+from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
 
 
 class DocumentExtractor(Protocol):
