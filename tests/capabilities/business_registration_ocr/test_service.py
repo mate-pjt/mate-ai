@@ -13,16 +13,23 @@ from uuid import UUID
 
 import pytest
 from PIL import Image, ImageDraw
+from pydantic import ValidationError
 
 import mate_ai.capabilities.business_registration_ocr.worker.supervisor as worker_module
 from mate_ai.capabilities.business_registration_ocr.contracts import (
+    BusinessRegistrationAnalysis,
+    DetectedDocumentKind,
     DocumentType,
     ExecutionStatus,
     FailureCategory,
+    FieldExtractionStatus,
     OcrExecutionRequest,
+    OcrExecutionResponse,
     OcrToken,
 )
 from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
+from mate_ai.capabilities.business_registration_ocr.ports import OcrProcessingResult
+from mate_ai.capabilities.business_registration_ocr.processing.extractor import BusinessRegistrationExtractor
 from mate_ai.capabilities.business_registration_ocr.service import OcrExecutionService
 from mate_ai.capabilities.business_registration_ocr.worker.supervisor import OcrWorkerSupervisor
 from mate_ai.settings import OcrSettings
@@ -34,6 +41,38 @@ class FixedDownloader:
 
     async def download(self, _url: str, _expected_sha256: str) -> bytes:
         return self._body
+
+
+class FixedWorker:
+    ready = True
+    worker_pid = 12_345
+
+    def __init__(self, tokens: list[OcrToken]) -> None:
+        self._tokens = tokens
+
+    async def start(self) -> bool:
+        return True
+
+    async def wait_until_ready(self, _timeout_seconds: float) -> bool:
+        return True
+
+    async def execute(self, _body: bytes, _content_type: str) -> OcrProcessingResult:
+        return OcrProcessingResult(
+            detected_content_type="image/png",
+            page_count=1,
+            engine="synthetic",
+            engine_version="test",
+            model_version="test",
+            analysis=BusinessRegistrationExtractor().extract(self._tokens, 0.8),
+        )
+
+    async def close(self) -> None:
+        return None
+
+
+class FailingWorker(FixedWorker):
+    async def execute(self, _body: bytes, _content_type: str) -> OcrProcessingResult:
+        raise OcrFailure(FailureCategory.ENGINE_UNAVAILABLE)
 
 
 @dataclass(frozen=True)
@@ -136,6 +175,24 @@ class CountingEngine:
 
     def recognize(self, _image: Image.Image) -> list[OcrToken]:
         return successful_tokens()
+
+
+@dataclass(frozen=True)
+class CardEngineFactory:
+    def __call__(self) -> CardEngine:
+        return CardEngine()
+
+
+class CardEngine:
+    name = "synthetic"
+    engine_version = "test"
+    model_version = "test"
+
+    def load(self) -> None:
+        return None
+
+    def recognize(self, _image: Image.Image) -> list[OcrToken]:
+        return card_tokens()
 
 
 @dataclass(frozen=True)
@@ -444,6 +501,175 @@ async def test_document_failure_keeps_healthy_worker() -> None:
 
 
 @pytest.mark.asyncio
+async def test_content_failure_preserves_partial_result_and_keeps_worker() -> None:
+    context = multiprocessing.get_context("spawn")
+    settings = worker_settings()
+    worker = OcrWorkerSupervisor(
+        settings,
+        CardEngineFactory(),
+        process_context=context,
+        termination_grace_seconds=0.05,
+    )
+    service = OcrExecutionService(settings, FixedDownloader(png_bytes()), worker)
+
+    try:
+        assert await service.start()
+        worker_pid = worker.worker_pid
+        assert worker_pid is not None
+
+        result = await service.execute(request(40))
+
+        assert result.status is ExecutionStatus.FAILED
+        assert result.failure_category is FailureCategory.DOCUMENT_TYPE_MISMATCH
+        assert result.detected_document_kind is not None
+        assert result.fields is not None
+        assert result.fields.business_number.value == "1000000009"
+        assert result.result_digest is not None
+        assert worker.ready
+        assert worker.worker_pid == worker_pid
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_content_failure_digest_ignores_duration_but_includes_partial_result() -> None:
+    service = OcrExecutionService(worker_settings(), FixedDownloader(png_bytes()), FixedWorker(card_tokens()))
+
+    result = await service.execute(request(41))
+    different_duration = result.model_copy(update={"duration_ms": (result.duration_ms or 0) + 999})
+    assert result.fields is not None
+    changed_fields = result.fields.model_copy(
+        update={
+            "issue_date": result.fields.issue_date.model_copy(update={"value": "20260821"}),
+        }
+    )
+    different_partial_result = result.model_copy(update={"fields": changed_fields})
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.result_digest is not None
+    assert OcrExecutionService._result_digest(result) == OcrExecutionService._result_digest(different_duration)
+    assert result.result_digest == OcrExecutionService._result_digest(different_duration)
+    assert result.result_digest != OcrExecutionService._result_digest(different_partial_result)
+
+
+@pytest.mark.asyncio
+async def test_operational_failure_has_no_partial_result_or_digest() -> None:
+    service = OcrExecutionService(worker_settings(), FixedDownloader(png_bytes()), FailingWorker(successful_tokens()))
+
+    result = await service.execute(request(42))
+
+    assert result.failure_category is FailureCategory.ENGINE_UNAVAILABLE
+    assert result.detected_document_kind is None
+    assert result.document_kind_confidence is None
+    assert result.fields is None
+    assert result.result_digest is None
+
+
+def test_response_models_reject_domain_status_and_result_shape_contradictions() -> None:
+    analysis = BusinessRegistrationExtractor().extract(successful_tokens(), 0.8)
+    success_response = OcrExecutionResponse(
+        ocr_job_id=UUID(int=1),
+        document_id=UUID(int=2),
+        version_id=UUID(int=3),
+        sha256="0" * 64,
+        status=ExecutionStatus.SUCCEEDED,
+        detected_document_kind=analysis.detected_document_kind,
+        document_kind_confidence=0.95,
+        fields=analysis.fields,
+    )
+    analysis_payload = analysis.model_dump(mode="json")
+    response_payload = success_response.model_dump(mode="json")
+    low_fields = analysis.fields.model_dump(mode="json")
+    low_fields["issue_date"] = {
+        **low_fields["issue_date"],
+        "confidence": 0.79,
+        "status": FieldExtractionStatus.LOW_CONFIDENCE,
+    }
+
+    invalid_success_updates = (
+        {"detected_document_kind": DetectedDocumentKind.BUSINESS_REGISTRATION_CARD},
+        {"document_kind_confidence": None},
+        {"fields": low_fields},
+    )
+    for update in invalid_success_updates:
+        with pytest.raises(ValidationError):
+            BusinessRegistrationAnalysis.model_validate({**analysis_payload, **update})
+        with pytest.raises(ValidationError):
+            OcrExecutionResponse.model_validate({**response_payload, **update})
+
+    with pytest.raises(ValidationError):
+        OcrExecutionResponse.model_validate({**response_payload, "retryable": True})
+
+    with pytest.raises(ValidationError):
+        OcrExecutionResponse.model_validate(
+            {
+                **response_payload,
+                "status": ExecutionStatus.FAILED,
+                "failure_category": FailureCategory.ENGINE_UNAVAILABLE,
+                "retryable": True,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("failure_category", "detected_kind"),
+    [
+        (FailureCategory.DOCUMENT_TYPE_UNDETERMINED, DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE),
+        (FailureCategory.DOCUMENT_TYPE_MISMATCH, DetectedDocumentKind.UNDETERMINED),
+        (FailureCategory.DOCUMENT_TYPE_MISMATCH, DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE),
+    ],
+)
+def test_analysis_and_wire_reject_failure_category_kind_contradictions(
+    failure_category: FailureCategory,
+    detected_kind: DetectedDocumentKind,
+) -> None:
+    analysis = BusinessRegistrationExtractor().extract(successful_tokens(), 0.8)
+    analysis_payload = analysis.model_dump(mode="json")
+    response = OcrExecutionResponse(
+        ocr_job_id=UUID(int=1),
+        document_id=UUID(int=2),
+        version_id=UUID(int=3),
+        sha256="0" * 64,
+        status=ExecutionStatus.SUCCEEDED,
+        detected_document_kind=analysis.detected_document_kind,
+        document_kind_confidence=analysis.document_kind_confidence,
+        fields=analysis.fields,
+    )
+    response_payload = response.model_dump(mode="json")
+    failed_shape = {
+        "status": ExecutionStatus.FAILED,
+        "failure_category": failure_category,
+        "detected_document_kind": detected_kind,
+    }
+
+    with pytest.raises(ValidationError):
+        BusinessRegistrationAnalysis.model_validate({**analysis_payload, **failed_shape})
+    with pytest.raises(ValidationError):
+        OcrExecutionResponse.model_validate({**response_payload, **failed_shape})
+
+
+def test_content_failure_models_continue_to_allow_partial_low_confidence_fields() -> None:
+    analysis = BusinessRegistrationExtractor().extract(low_confidence_tokens(), 0.8)
+
+    response = OcrExecutionResponse(
+        ocr_job_id=UUID(int=1),
+        document_id=UUID(int=2),
+        version_id=UUID(int=3),
+        sha256="0" * 64,
+        status=analysis.status,
+        detected_document_kind=analysis.detected_document_kind,
+        document_kind_confidence=analysis.document_kind_confidence,
+        fields=analysis.fields,
+        failure_category=analysis.failure_category,
+    )
+
+    assert analysis.status is ExecutionStatus.FAILED
+    assert analysis.failure_category is FailureCategory.LOW_CONFIDENCE
+    assert response.fields is not None
+    assert response.fields.issue_date.value == "20260820"
+
+
+@pytest.mark.asyncio
 @pytest.mark.skipif(not hasattr(signal, "SIGSTOP"), reason="requires POSIX process stop semantics")
 async def test_cancel_during_blocked_send_reaps_sender_and_replaces_worker(
     monkeypatch: pytest.MonkeyPatch,
@@ -611,13 +837,28 @@ def worker_settings(**updates: object) -> OcrSettings:
 
 def successful_tokens() -> list[OcrToken]:
     return [
-        OcrToken(text="사업자등록번호", confidence=0.95, left=0, top=0, right=100, bottom=20),
-        OcrToken(text="100-00-00009", confidence=0.95, left=130, top=0, right=230, bottom=20),
-        OcrToken(text="대표자", confidence=0.95, left=0, top=40, right=100, bottom=60),
-        OcrToken(text="테스트", confidence=0.95, left=130, top=40, right=230, bottom=60),
-        OcrToken(text="개업연월일", confidence=0.95, left=0, top=80, right=100, bottom=100),
-        OcrToken(text="2026-08-13", confidence=0.95, left=130, top=80, right=230, bottom=100),
+        OcrToken(text="사업자등록증명", confidence=0.95, left=0, top=0, right=100, bottom=20),
+        OcrToken(text="사업자등록번호", confidence=0.95, left=0, top=40, right=100, bottom=60),
+        OcrToken(text="100-00-00009", confidence=0.95, left=130, top=40, right=230, bottom=60),
+        OcrToken(text="대표자", confidence=0.95, left=0, top=80, right=100, bottom=100),
+        OcrToken(text="테스트", confidence=0.95, left=130, top=80, right=230, bottom=100),
+        OcrToken(text="개업연월일", confidence=0.95, left=0, top=120, right=100, bottom=140),
+        OcrToken(text="2026-08-13", confidence=0.95, left=130, top=120, right=230, bottom=140),
+        OcrToken(text="발급일", confidence=0.95, left=0, top=160, right=100, bottom=180),
+        OcrToken(text="2026-08-20", confidence=0.95, left=130, top=160, right=230, bottom=180),
     ]
+
+
+def card_tokens() -> list[OcrToken]:
+    tokens = successful_tokens()
+    tokens[0] = OcrToken(text="사업자등록증", confidence=0.95, left=0, top=0, right=100, bottom=20)
+    return tokens
+
+
+def low_confidence_tokens() -> list[OcrToken]:
+    tokens = successful_tokens()
+    tokens[-1] = OcrToken(text="2026-08-20", confidence=0.79, left=130, top=160, right=230, bottom=180)
+    return tokens
 
 
 def png_bytes() -> bytes:
@@ -636,7 +877,7 @@ def request(sequence: int) -> OcrExecutionRequest:
         document_id=UUID(int=100 + sequence),
         version_id=UUID(int=200 + sequence),
         attempt=1,
-        document_type=DocumentType.BUSINESS_REGISTRATION,
+        document_type=DocumentType.BUSINESS_REGISTRATION_CERTIFICATE,
         download_url="http://storage.local/document",
         sha256="0" * 64,
         content_type="image/png",

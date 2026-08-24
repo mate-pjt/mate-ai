@@ -25,13 +25,23 @@ class FakeEngine:
     def recognize(self, image: Image.Image) -> list[OcrToken]:
         assert image.size == (300, 300)
         return [
-            OcrToken(text="사업자등록번호", confidence=0.95, left=0, top=0, right=100, bottom=20),
-            OcrToken(text="100-00-00009", confidence=0.95, left=130, top=0, right=230, bottom=20),
-            OcrToken(text="대표자", confidence=0.95, left=0, top=40, right=100, bottom=60),
-            OcrToken(text="테스트", confidence=0.95, left=130, top=40, right=230, bottom=60),
-            OcrToken(text="개업연월일", confidence=0.95, left=0, top=80, right=100, bottom=100),
-            OcrToken(text="2026-08-12", confidence=0.95, left=130, top=80, right=230, bottom=100),
+            OcrToken(text="사업자등록증명", confidence=0.95, left=0, top=0, right=100, bottom=20),
+            OcrToken(text="사업자등록번호", confidence=0.95, left=0, top=40, right=100, bottom=60),
+            OcrToken(text="100-00-00009", confidence=0.95, left=130, top=40, right=230, bottom=60),
+            OcrToken(text="대표자", confidence=0.95, left=0, top=80, right=100, bottom=100),
+            OcrToken(text="테스트", confidence=0.95, left=130, top=80, right=230, bottom=100),
+            OcrToken(text="개업연월일", confidence=0.95, left=0, top=120, right=100, bottom=140),
+            OcrToken(text="2026-08-12", confidence=0.95, left=130, top=120, right=230, bottom=140),
+            OcrToken(text="발급일", confidence=0.95, left=0, top=160, right=100, bottom=180),
+            OcrToken(text="2026-08-20", confidence=0.95, left=130, top=160, right=230, bottom=180),
         ]
+
+
+class CardEngine(FakeEngine):
+    def recognize(self, image: Image.Image) -> list[OcrToken]:
+        tokens = super().recognize(image)
+        tokens[0] = OcrToken(text="사업자등록증", confidence=0.95, left=0, top=0, right=100, bottom=20)
+        return tokens
 
 
 class BrokenEngine(FakeEngine):
@@ -76,7 +86,7 @@ def request_body(png_bytes: bytes) -> dict[str, object]:
         "documentId": "20000000-0000-0000-0000-000000000075",
         "versionId": "30000000-0000-0000-0000-000000000075",
         "attempt": 1,
-        "documentType": "BUSINESS_REGISTRATION",
+        "documentType": "BUSINESS_REGISTRATION_CERTIFICATE",
         "downloadUrl": "http://storage.local/signed-object?signature=secret",
         "sha256": hashlib.sha256(png_bytes).hexdigest(),
         "contentType": "image/png",
@@ -111,14 +121,38 @@ def test_internal_auth_success_contract_and_readiness(settings, png_bytes: bytes
             "engine": "paddleocr",
             "engineVersion": "synthetic-engine",
             "modelVersion": "synthetic-model",
+            "detectedDocumentKind": "BUSINESS_REGISTRATION_CERTIFICATE",
+            "documentKindConfidence": 0.95,
             "fields": {
-                "businessNumber": {"value": "1000000009", "confidence": 0.95},
-                "representativeName": {"value": "테스트", "confidence": 0.95},
-                "openingDate": {"value": "20260812", "confidence": 0.95},
+                "businessNumber": {"value": "1000000009", "confidence": 0.95, "status": "EXTRACTED"},
+                "representativeName": {"value": "테스트", "confidence": 0.95, "status": "EXTRACTED"},
+                "openingDate": {"value": "20260812", "confidence": 0.95, "status": "EXTRACTED"},
+                "issueDate": {"value": "20260820", "confidence": 0.95, "status": "EXTRACTED"},
             },
             "failureCategory": None,
             "retryable": False,
         }
+
+
+def test_content_failure_http_preserves_detected_kind_fields_and_digest(settings, png_bytes: bytes) -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=png_bytes))
+    app = create_app(settings, CardEngine(), httpx.AsyncClient(transport=transport))
+    body = request_body(png_bytes)
+
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            f"/internal/v1/ocr-jobs/{body['ocrJobId']}/executions",
+            headers={"X-Mate-Internal-Token": settings.internal_token.get_secret_value()},
+            json=body,
+        )
+
+    payload = response.json()
+    assert response.status_code == 200
+    assert payload["status"] == "FAILED"
+    assert payload["failureCategory"] == "DOCUMENT_TYPE_MISMATCH"
+    assert payload["detectedDocumentKind"] == "BUSINESS_REGISTRATION_CARD"
+    assert payload["fields"]["businessNumber"]["value"] == "1000000009"
+    assert len(payload["resultDigest"]) == 64
 
 
 def test_rejects_missing_token_and_path_body_identity_mismatch(settings, png_bytes: bytes) -> None:

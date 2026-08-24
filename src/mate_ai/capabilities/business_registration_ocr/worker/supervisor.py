@@ -15,14 +15,12 @@ from mate_ai.capabilities.business_registration_ocr.ports import OcrProcessingRe
 from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
     FAILED as _FAILED,
 )
+from mate_ai.capabilities.business_registration_ocr.worker.contracts import PROCESSED as _PROCESSED
 from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
     READY as _READY,
 )
 from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
     SHUTDOWN as _SHUTDOWN,
-)
-from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
-    SUCCEEDED as _SUCCEEDED,
 )
 from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
     EngineFactory,
@@ -184,7 +182,7 @@ class OcrWorkerSupervisor:
             if response is None:
                 await self._restart_after_failure()
                 raise OcrFailure(FailureCategory.PROCESSING_TIMEOUT)
-            if len(response) == 2 and response[0] == _SUCCEEDED and isinstance(response[1], OcrProcessingResult):
+            if len(response) == 2 and response[0] == _PROCESSED and isinstance(response[1], OcrProcessingResult):
                 return response[1]
             if len(response) == 2 and response[0] == _FAILED:
                 try:

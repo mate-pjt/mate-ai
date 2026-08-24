@@ -12,35 +12,74 @@ from pathlib import Path
 from typing import Final, Literal, Protocol
 
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory, OcrToken
+from mate_ai.capabilities.business_registration_ocr.contracts import DetectedDocumentKind, FailureCategory, OcrToken
 from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
 from mate_ai.settings import OcrSettings
 
 _MAX_RESULT_BYTES: Final = 16 * 1024
 _ALLOWED_ENVIRONMENT_KEYS: Final = ("HOME", "CODEX_HOME", "PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
-_PROMPT: Final = """첨부된 이미지 한 장은 사업자등록증 후보입니다.
+_PROMPT: Final = """첨부된 이미지 한 장의 실제 문서 종류와 제한된 필드만 판독하세요.
 도구나 셸 명령을 실행하지 말고 첨부 이미지만 분석하세요.
 EXIF 보정 뒤에도 내용이 90도, 180도 또는 270도 돌아가 있으면 바로 세워 읽으세요.
-이미지가 심하게 흐리거나 손상됐거나 사업자등록증이 아니거나 필수값을 확실히 읽을 수 없으면
-document_readable을 false로 두고 값을 추측하지 마세요.
-읽을 수 있으면 사업자등록번호, 대표자명, 개업연월일만 이미지에 적힌 그대로 반환하세요.
-주민등록번호나 다른 문구와 전체 OCR text는 반환하지 마세요.
+문서 제목과 내용을 읽을 수 없다면 document_readable을 false로 두고 모든 후보를 null로 반환하세요.
+읽을 수 있다면 사업자등록증명, 사업자등록증, 다른 문서, 판독 미확정을 정확히 구분하세요.
+사업자등록증명은 사업자등록증보다 긴 정확 명칭임을 주의하세요.
+사업자등록번호, 대표자명, 개업연월일, 발급일 후보와 각 후보를 읽은 confidence만 반환하세요.
+누락된 값은 value와 confidence를 모두 null로 두고 값을 추측하지 마세요.
+주민등록번호, 주소, 발급기관, 다른 문구와 전체 OCR text는 반환하지 마세요.
 """
 
 
+class CodexCliFieldCandidate(BaseModel):
+    """Codex가 반환할 수 있는 한 필드의 제한된 판독 근거다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: str | None = Field(default=None, max_length=100, repr=False)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_candidate_pair(self) -> CodexCliFieldCandidate:
+        if (self.value is None) != (self.confidence is None):
+            raise ValueError("Codex 필드 후보의 값과 confidence는 함께 존재해야 합니다")
+        if self.value is not None and not self.value.strip():
+            raise ValueError("Codex 필드 후보는 공백만 포함할 수 없습니다")
+        return self
+
+
 class CodexCliResult(BaseModel):
-    """Codex CLI가 임시 파일에 남길 수 있는 최소 사업자등록증 결과다."""
+    """Codex CLI가 임시 파일에 남길 수 있는 최소 사업자등록증명 후보다."""
 
     model_config = ConfigDict(extra="forbid")
 
     document_readable: bool
-    quality_issue: Literal["NONE", "BLURRED", "DAMAGED", "NOT_BUSINESS_REGISTRATION", "MISSING_FIELD", "OTHER"]
     rotation_degrees: Literal[0, 90, 180, 270]
-    business_number: str = Field(max_length=50)
-    representative_name: str = Field(max_length=100)
-    opening_date: str = Field(max_length=50)
+    document_kind: DetectedDocumentKind
+    document_kind_confidence: float | None = Field(default=None, ge=0, le=1)
+    business_number: CodexCliFieldCandidate = Field(repr=False)
+    representative_name: CodexCliFieldCandidate = Field(repr=False)
+    opening_date: CodexCliFieldCandidate = Field(repr=False)
+    issue_date: CodexCliFieldCandidate = Field(repr=False)
+
+    @model_validator(mode="after")
+    def validate_readability_and_kind(self) -> CodexCliResult:
+        candidates = (self.business_number, self.representative_name, self.opening_date, self.issue_date)
+        if not self.document_readable:
+            if self.document_kind is not DetectedDocumentKind.UNDETERMINED:
+                raise ValueError("판독 불가 결과는 문서 종류를 확정할 수 없습니다")
+            has_document_evidence = self.document_kind_confidence is not None
+            has_field_evidence = any(candidate.value is not None for candidate in candidates)
+            if has_document_evidence or has_field_evidence:
+                raise ValueError("판독 불가 결과는 문서 또는 필드 근거를 가질 수 없습니다")
+            return self
+        if self.document_kind is DetectedDocumentKind.UNDETERMINED:
+            if self.document_kind_confidence is not None:
+                raise ValueError("미확정 문서 종류는 confidence를 가질 수 없습니다")
+        elif self.document_kind_confidence is None:
+            raise ValueError("판독한 문서 종류에는 confidence가 필요합니다")
+        return self
 
 
 class CliProcessTimeout(Exception):
@@ -125,7 +164,7 @@ class CodexCliProcessRunner:
 
 
 class CodexCliBusinessRegistrationOcrEngine:
-    """로컬 ChatGPT 로그인으로 핵심 세 필드만 구조화해 기존 token extractor에 전달한다."""
+    """로컬 ChatGPT 로그인으로 제한된 문서·필드 evidence를 위치 token으로 변환한다."""
 
     name = "codex-cli"
     engine_version = "external-cli"
@@ -240,20 +279,53 @@ class CodexCliBusinessRegistrationOcrEngine:
     @staticmethod
     def _to_tokens(result: CodexCliResult) -> list[OcrToken]:
         if not result.document_readable:
-            if result.quality_issue == "MISSING_FIELD":
-                raise OcrFailure(FailureCategory.REQUIRED_FIELD_MISSING)
-            raise OcrFailure(FailureCategory.UNREADABLE)
-        values = (result.business_number, result.representative_name, result.opening_date)
-        if any(not value.strip() for value in values):
-            raise OcrFailure(FailureCategory.REQUIRED_FIELD_MISSING)
-        labels = ("사업자등록번호", "대표자", "개업연월일")
+            return []
         tokens: list[OcrToken] = []
-        for row, (label, value) in enumerate(zip(labels, values, strict=True)):
+        title_by_kind = {
+            DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE: "사업자등록증명",
+            DetectedDocumentKind.BUSINESS_REGISTRATION_CARD: "사업자등록증",
+            DetectedDocumentKind.OTHER_DOCUMENT: "기타증명서",
+        }
+        title = title_by_kind.get(result.document_kind)
+        if title is not None and result.document_kind_confidence is not None:
+            tokens.append(
+                OcrToken(
+                    text=title,
+                    confidence=result.document_kind_confidence,
+                    left=0,
+                    top=0,
+                    right=100,
+                    bottom=20,
+                )
+            )
+        fields = (
+            ("사업자등록번호", result.business_number),
+            ("대표자", result.representative_name),
+            ("개업연월일", result.opening_date),
+            ("발급일", result.issue_date),
+        )
+        for row, (label, candidate) in enumerate(fields, start=1):
+            if candidate.value is None or candidate.confidence is None:
+                continue
             top = float(row * 40)
             tokens.extend(
                 (
-                    OcrToken(text=label, confidence=1.0, left=0, top=top, right=100, bottom=top + 20),
-                    OcrToken(text=value, confidence=1.0, left=130, top=top, right=300, bottom=top + 20),
+                    OcrToken(
+                        text=label,
+                        confidence=candidate.confidence,
+                        left=0,
+                        top=top,
+                        right=100,
+                        bottom=top + 20,
+                    ),
+                    OcrToken(
+                        text=candidate.value,
+                        confidence=candidate.confidence,
+                        left=130,
+                        top=top,
+                        right=300,
+                        bottom=top + 20,
+                    ),
                 )
             )
         return tokens

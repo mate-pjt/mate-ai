@@ -9,7 +9,7 @@ from mate_ai.capabilities.business_registration_ocr.ports import OcrEngine
 READY: Final = "ready"
 LOAD_FAILED: Final = "load_failed"
 EXECUTE: Final = "execute"
-SUCCEEDED: Final = "succeeded"
+PROCESSED: Final = "processed"
 FAILED: Final = "failed"
 SHUTDOWN: Final = "shutdown"
 

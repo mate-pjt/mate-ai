@@ -13,9 +13,9 @@ from mate_ai.capabilities.business_registration_ocr.worker.contracts import (
     EXECUTE,
     FAILED,
     LOAD_FAILED,
+    PROCESSED,
     READY,
     SHUTDOWN,
-    SUCCEEDED,
     EngineFactory,
 )
 from mate_ai.settings import OcrSettings
@@ -70,16 +70,16 @@ def worker_main(connection: Connection, settings: OcrSettings, engine_factory: E
                 prepared = inspector.inspect(body, content_type)
                 processed = image_preprocessor.process(prepared.image)
                 tokens = engine.recognize(processed.image)
-                fields = extractor.extract(tokens, float(settings.minimum_confidence))
+                analysis = extractor.extract(tokens, float(settings.minimum_confidence))
                 response = (
-                    SUCCEEDED,
+                    PROCESSED,
                     OcrProcessingResult(
                         detected_content_type=prepared.detected_content_type,
                         page_count=prepared.page_count,
                         engine=engine.name,
                         engine_version=engine.engine_version,
                         model_version=engine.model_version,
-                        fields=fields,
+                        analysis=analysis,
                     ),
                 )
             except OcrFailure as failure:

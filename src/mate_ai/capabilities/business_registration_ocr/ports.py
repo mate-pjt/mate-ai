@@ -5,7 +5,7 @@ from typing import Protocol
 
 from PIL import Image
 
-from mate_ai.capabilities.business_registration_ocr.contracts import BusinessRegistrationFields, OcrToken
+from mate_ai.capabilities.business_registration_ocr.contracts import BusinessRegistrationAnalysis, OcrToken
 
 
 class DocumentDownloader(Protocol):
@@ -28,14 +28,14 @@ class OcrEngine(Protocol):
 
 @dataclass(frozen=True)
 class OcrProcessingResult:
-    """Worker가 application에 반환하는 provider 중립 처리 결과다."""
+    """기술적으로 완료된 worker 실행과 그 안의 독립적인 문서 판독 결과다."""
 
     detected_content_type: str
     page_count: int
     engine: str
     engine_version: str
     model_version: str
-    fields: BusinessRegistrationFields
+    analysis: BusinessRegistrationAnalysis
 
 
 class OcrWorker(Protocol):
