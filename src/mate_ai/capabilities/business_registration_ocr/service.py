@@ -63,19 +63,24 @@ class OcrExecutionService:
     async def _execute(self, request: OcrExecutionRequest, started_at: int) -> OcrExecutionResponse:
         body = await self._downloader.download(request.download_url, request.sha256)
         worker_result = await self._worker.execute(body, request.content_type)
+        analysis = worker_result.analysis
         result = OcrExecutionResponse(
             ocr_job_id=request.ocr_job_id,
             document_id=request.document_id,
             version_id=request.version_id,
             sha256=request.sha256,
-            status=ExecutionStatus.SUCCEEDED,
+            status=analysis.status,
             detected_content_type=worker_result.detected_content_type,
             page_count=worker_result.page_count,
             engine=worker_result.engine,
             engine_version=worker_result.engine_version,
             model_version=worker_result.model_version,
+            detected_document_kind=analysis.detected_document_kind,
+            document_kind_confidence=analysis.document_kind_confidence,
             duration_ms=self._duration_ms(started_at),
-            fields=worker_result.fields,
+            fields=analysis.fields,
+            failure_category=analysis.failure_category,
+            retryable=analysis.failure_category.retryable if analysis.failure_category is not None else False,
         )
         return result.model_copy(update={"result_digest": self._result_digest(result)})
 

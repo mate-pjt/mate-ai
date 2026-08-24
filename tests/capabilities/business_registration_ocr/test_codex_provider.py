@@ -14,9 +14,16 @@ from mate_ai.capabilities.business_registration_ocr.adapters.providers.codex_cli
     CliProcessRunner,
     CliProcessTimeout,
     CodexCliBusinessRegistrationOcrEngine,
+    CodexCliFieldCandidate,
     CodexCliProcessRunner,
+    CodexCliResult,
 )
-from mate_ai.capabilities.business_registration_ocr.contracts import FailureCategory
+from mate_ai.capabilities.business_registration_ocr.contracts import (
+    DetectedDocumentKind,
+    ExecutionStatus,
+    FailureCategory,
+    FieldExtractionStatus,
+)
 from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
 from mate_ai.capabilities.business_registration_ocr.processing.extractor import BusinessRegistrationExtractor
 from mate_ai.settings import OcrSettings
@@ -93,30 +100,49 @@ def _settings() -> OcrSettings:
     )
 
 
-def _readable_result() -> dict[str, object]:
+def _candidate(value: str | None, confidence: float | None = 0.95) -> dict[str, object]:
+    return {"value": value, "confidence": confidence if value is not None else None}
+
+
+def _readable_result(
+    *,
+    kind: DetectedDocumentKind = DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE,
+    kind_confidence: float | None = 0.95,
+) -> dict[str, object]:
     return {
         "document_readable": True,
-        "quality_issue": "NONE",
         "rotation_degrees": 0,
-        "business_number": "123-45-67891",
-        "representative_name": "테스트대표",
-        "opening_date": "2020년 1월 1일",
+        "document_kind": kind.value,
+        "document_kind_confidence": kind_confidence,
+        "business_number": _candidate("100-00-00009"),
+        "representative_name": _candidate("테스트대표"),
+        "opening_date": _candidate("2020년 1월 1일"),
+        "issue_date": _candidate("2026년 8월 20일"),
     }
 
 
-def test_extracts_only_required_fields_through_schema_and_existing_validator(monkeypatch) -> None:
+def _recognize_and_analyze(result: dict[str, object]):
+    engine = CodexCliBusinessRegistrationOcrEngine(_settings(), ResultWritingRunner(result))
+    engine.load()
+    tokens = engine.recognize(Image.new("RGB", (300, 400), "white"))
+    return BusinessRegistrationExtractor().extract(tokens, 0.8)
+
+
+def test_translates_minimal_candidates_to_common_analysis_without_leaking_environment(monkeypatch) -> None:
     monkeypatch.setenv("NARA_SERVICE_KEY", "must-not-be-inherited")
     runner = ResultWritingRunner(_readable_result())
-    settings = _settings()
-    engine = CodexCliBusinessRegistrationOcrEngine(settings, runner)
+    engine = CodexCliBusinessRegistrationOcrEngine(_settings(), runner)
 
     engine.load()
     tokens = engine.recognize(Image.new("RGB", (300, 400), "white"))
-    fields = BusinessRegistrationExtractor().extract(tokens, 0.8)
+    result = BusinessRegistrationExtractor().extract(tokens, 0.8)
 
-    assert fields.business_number.value == "1234567891"
-    assert fields.representative_name.value == "테스트대표"
-    assert fields.opening_date.value == "20200101"
+    assert result.status is ExecutionStatus.SUCCEEDED
+    assert result.detected_document_kind is DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE
+    assert result.fields.business_number.value == "1000000009"
+    assert result.fields.representative_name.value == "테스트대표"
+    assert result.fields.opening_date.value == "20200101"
+    assert result.fields.issue_date.value == "20260820"
     execution = runner.commands[1]
     assert "--ephemeral" in execution
     assert "--ignore-user-config" in execution
@@ -127,31 +153,113 @@ def test_extracts_only_required_fields_through_schema_and_existing_validator(mon
 
 
 @pytest.mark.parametrize(
-    ("issue", "expected"),
+    ("kind", "expected"),
     [
-        ("BLURRED", FailureCategory.UNREADABLE),
-        ("NOT_BUSINESS_REGISTRATION", FailureCategory.UNREADABLE),
-        ("MISSING_FIELD", FailureCategory.REQUIRED_FIELD_MISSING),
+        (DetectedDocumentKind.BUSINESS_REGISTRATION_CARD, FailureCategory.DOCUMENT_TYPE_MISMATCH),
+        (DetectedDocumentKind.OTHER_DOCUMENT, FailureCategory.DOCUMENT_TYPE_MISMATCH),
     ],
 )
-def test_maps_unreadable_results_without_exposing_model_text(issue: str, expected: FailureCategory) -> None:
-    runner = ResultWritingRunner(
+def test_provider_kind_evidence_does_not_copy_success(kind: DetectedDocumentKind, expected: FailureCategory) -> None:
+    result = _recognize_and_analyze(_readable_result(kind=kind))
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.detected_document_kind is kind
+    assert result.failure_category is expected
+
+
+def test_high_self_reported_confidence_cannot_bypass_common_field_validation() -> None:
+    raw = _readable_result()
+    raw["business_number"] = _candidate("100-00-00008", 1.0)
+
+    result = _recognize_and_analyze(raw)
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.failure_category is FailureCategory.INVALID_FIELD_FORMAT
+    assert result.fields.business_number.status is FieldExtractionStatus.INVALID_FORMAT
+
+
+def test_candidate_confidence_is_preserved_as_bounded_evidence_and_low_score_fails() -> None:
+    raw = _readable_result()
+    raw["issue_date"] = _candidate("2026년 8월 20일", 0.79)
+
+    result = _recognize_and_analyze(raw)
+
+    assert result.failure_category is FailureCategory.LOW_CONFIDENCE
+    assert result.fields.issue_date.value == "20260820"
+    assert result.fields.issue_date.confidence == 0.79
+    assert result.fields.issue_date.status is FieldExtractionStatus.LOW_CONFIDENCE
+
+
+def test_missing_candidate_becomes_common_missing_state_without_provider_failure() -> None:
+    raw = _readable_result()
+    raw["issue_date"] = _candidate(None, None)
+
+    result = _recognize_and_analyze(raw)
+
+    assert result.failure_category is FailureCategory.REQUIRED_FIELD_MISSING
+    assert result.fields.issue_date.status is FieldExtractionStatus.MISSING
+
+
+def test_undetermined_kind_does_not_synthesize_a_canonical_title() -> None:
+    raw = _readable_result(kind=DetectedDocumentKind.UNDETERMINED, kind_confidence=None)
+
+    result = _recognize_and_analyze(raw)
+
+    assert result.detected_document_kind is DetectedDocumentKind.UNDETERMINED
+    assert result.failure_category is FailureCategory.DOCUMENT_TYPE_UNDETERMINED
+
+
+def test_unreadable_result_without_candidates_becomes_common_unreadable() -> None:
+    raw = {
+        "document_readable": False,
+        "rotation_degrees": 0,
+        "document_kind": DetectedDocumentKind.UNDETERMINED.value,
+        "document_kind_confidence": None,
+        "business_number": _candidate(None, None),
+        "representative_name": _candidate(None, None),
+        "opening_date": _candidate(None, None),
+        "issue_date": _candidate(None, None),
+    }
+
+    result = _recognize_and_analyze(raw)
+
+    assert result.failure_category is FailureCategory.UNREADABLE
+
+
+def test_candidate_and_result_repr_do_not_expose_extracted_values() -> None:
+    sensitive_name = "민감대표자값"
+    candidate = CodexCliFieldCandidate(value=sensitive_name, confidence=0.95)
+    raw = _readable_result()
+    raw["representative_name"] = _candidate(sensitive_name)
+    result = CodexCliResult.model_validate(raw)
+
+    assert sensitive_name not in repr(candidate)
+    assert sensitive_name not in repr(result)
+    assert "representative_name" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {**_readable_result(), "rotation_degrees": 45},
+        {**_readable_result(), "unexpected_full_text": "must not be accepted"},
+        {**_readable_result(), "issue_date": {"value": "20260820", "confidence": None}},
+        {**_readable_result(), "document_kind_confidence": None},
         {
+            **_readable_result(kind=DetectedDocumentKind.UNDETERMINED, kind_confidence=None),
             "document_readable": False,
-            "quality_issue": issue,
-            "rotation_degrees": 0,
-            "business_number": "",
-            "representative_name": "",
-            "opening_date": "",
-        }
-    )
-    engine = CodexCliBusinessRegistrationOcrEngine(_settings(), runner)
+            "business_number": _candidate("100-00-00009"),
+        },
+    ],
+)
+def test_rejects_schema_and_readability_contradictions(result: dict[str, object]) -> None:
+    engine = CodexCliBusinessRegistrationOcrEngine(_settings(), ResultWritingRunner(result))
     engine.load()
 
     with pytest.raises(OcrFailure) as captured:
         engine.recognize(Image.new("RGB", (300, 400), "white"))
 
-    assert captured.value.category == expected
+    assert captured.value.category == FailureCategory.INTERNAL_ERROR
 
 
 def test_maps_cli_deadline_to_processing_timeout() -> None:
@@ -162,36 +270,6 @@ def test_maps_cli_deadline_to_processing_timeout() -> None:
         engine.recognize(Image.new("RGB", (300, 400), "white"))
 
     assert captured.value.category == FailureCategory.PROCESSING_TIMEOUT
-
-
-@pytest.mark.parametrize(
-    "result",
-    [
-        {**_readable_result(), "rotation_degrees": 45},
-        {**_readable_result(), "unexpected_full_text": "must not be accepted"},
-    ],
-)
-def test_rejects_results_outside_the_minimal_schema(result: dict[str, object]) -> None:
-    engine = CodexCliBusinessRegistrationOcrEngine(_settings(), ResultWritingRunner(result))
-    engine.load()
-
-    with pytest.raises(OcrFailure) as captured:
-        engine.recognize(Image.new("RGB", (300, 400), "white"))
-
-    assert captured.value.category == FailureCategory.INTERNAL_ERROR
-
-
-def test_rejects_readable_result_with_an_empty_required_field() -> None:
-    engine = CodexCliBusinessRegistrationOcrEngine(
-        _settings(),
-        ResultWritingRunner({**_readable_result(), "opening_date": ""}),
-    )
-    engine.load()
-
-    with pytest.raises(OcrFailure) as captured:
-        engine.recognize(Image.new("RGB", (300, 400), "white"))
-
-    assert captured.value.category == FailureCategory.REQUIRED_FIELD_MISSING
 
 
 def test_process_deadline_kills_the_entire_codex_process_group(monkeypatch, tmp_path: Path) -> None:

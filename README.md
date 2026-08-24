@@ -1,14 +1,16 @@
 # Mate AI
 
-Mate의 AI 기능을 기능별 endpoint로 제공하는 내부 전용 FastAPI 서버다. 현재 제공하는 capability는 사업자등록증 OCR이다.
+Mate의 AI 기능을 기능별 endpoint로 제공하는 내부 전용 FastAPI 서버다. 현재 제공하는 capability는 사업자등록증명 OCR이다.
 향후 공고 첨부파일 분석·요약과 추천 기능도 같은 FastAPI application 안에 독립 endpoint와 module로 추가한다.
 
-OCR은 사업자등록증 원본을 2분짜리 단일 객체 URL로 받아 검사·판독하는 무상태 실행 경계다. DB, callback, S3 credential은 갖지 않는다.
+OCR은 사업자등록증명 원본을 2분짜리 단일 객체 URL로 받아 검사·판독하는 무상태 실행 경계다. DB, callback, S3 credential은 갖지 않는다.
 입력은 실제 형식 검사, EXIF 방향·RGB 정규화, 흐림 품질 gate를 통과한 뒤 OCR provider로 전달된다.
+실제 문서가 사업자등록증명인지 구분하고 발급일·사업자등록번호·대표자명·개업일을 필드별 상태와 함께 반환한다.
+30일 유효성, 국세청 진위·사업 상태와 나라장터 회사 정보 조회는 Backend가 담당한다.
 
 ## Architecture
 
-`mate_ai.app`은 FastAPI application과 capability lifecycle만 조립한다. 사업자등록증 OCR은
+`mate_ai.app`은 FastAPI application과 capability lifecycle만 조립한다. 사업자등록증명 OCR은
 `mate_ai.capabilities.business_registration_ocr` 아래에서 다음 책임으로 분리한다.
 
 ```text
@@ -41,7 +43,7 @@ curl --fail http://127.0.0.1:8100/internal/health/ready
 
 local은 로그인된 OpenAI Codex CLI를 OCR provider로 사용한다. `codex login status`가 `Logged in using ChatGPT`인지 확인할 수 있어야 하며, local OCR download URL은 host의 `localhost:9000`만 허용한다. MinIO는 AI 모델이 아니라 Backend가 원문을 보관하고 AI에 2분짜리 다운로드 URL을 제공하는 S3 호환 저장소다.
 
-`dev-server`는 GUI app처럼 제한된 PATH에서도 `~/.local/bin/codex`를 찾고, `MATE_OCR_PROVIDER=codex-cli`를 강제한다. 원본·전체 OCR text는 Codex 결과나 로그에 남기지 않고 필요한 세 필드만 구조화한다.
+`dev-server`는 GUI app처럼 제한된 PATH에서도 `~/.local/bin/codex`를 찾고, `MATE_OCR_PROVIDER=codex-cli`를 강제한다. 원본·전체 OCR text는 Codex 결과나 로그에 남기지 않고 문서 종류와 필요한 네 필드 후보만 구조화한다.
 
 ## Runtime
 

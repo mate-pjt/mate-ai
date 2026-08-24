@@ -7,44 +7,119 @@ from datetime import datetime
 from typing import Protocol
 
 from mate_ai.capabilities.business_registration_ocr.contracts import (
+    BusinessRegistrationAnalysis,
     BusinessRegistrationFields,
+    DetectedDocumentKind,
+    ExecutionStatus,
     ExtractedField,
     FailureCategory,
+    FieldExtractionStatus,
     OcrToken,
 )
-from mate_ai.capabilities.business_registration_ocr.errors import OcrFailure
 
 
 class DocumentExtractor(Protocol):
-    """문서 종류별 필수 필드를 OCR token에서 추출한다."""
+    """OCR token에서 사업자등록증명 판독 결과를 계산한다."""
 
-    def extract(self, tokens: list[OcrToken], minimum_confidence: float) -> BusinessRegistrationFields: ...
+    def extract(self, tokens: list[OcrToken], minimum_confidence: float) -> BusinessRegistrationAnalysis: ...
 
 
 class BusinessRegistrationExtractor:
-    """사업자등록증 label 인접 token에서 수정 불가능한 핵심 세 필드를 정규화한다."""
+    """문서 종류와 사업자등록증명의 핵심 네 필드를 provider 중립적으로 판독한다."""
 
     _LABELS = {
         "business_number": ("사업자등록번호", "등록번호"),
         "representative_name": ("대표자성명", "대표자"),
         "opening_date": ("개업연월일", "개업일자"),
+        "issue_date": ("발급일", "발급일자"),
     }
-    _ALL_LABELS = ("사업자등록번호", "등록번호", "대표자성명", "대표자", "개업연월일", "개업일자")
+    _ALL_LABELS = tuple(label for labels in _LABELS.values() for label in labels)
+    _NON_TARGET_TABLE_LABELS = (
+        "상호(법인명)",
+        "상호",
+        "법인명",
+        "법인등록번호",
+        "사업장 소재지",
+        "사업장 주소",
+        "주소",
+        "사업의 종류",
+        "업태",
+        "종목",
+        "전화번호",
+        "전자우편주소",
+    )
+    _CERTIFICATE_TITLE = "사업자등록증명"
+    _CARD_TITLE = "사업자등록증"
 
-    def extract(self, tokens: list[OcrToken], minimum_confidence: float) -> BusinessRegistrationFields:
-        if not tokens:
-            raise OcrFailure(FailureCategory.UNREADABLE)
+    def extract(self, tokens: list[OcrToken], minimum_confidence: float) -> BusinessRegistrationAnalysis:
+        document_kind, document_confidence = self._detect_document_kind(tokens)
         business_number = self._extract_field(tokens, self._LABELS["business_number"], self._normalize_business_number)
         representative_name = self._extract_field(tokens, self._LABELS["representative_name"], self._normalize_name)
         opening_date = self._extract_field(tokens, self._LABELS["opening_date"], self._normalize_date)
-        fields = (business_number, representative_name, opening_date)
-        if any(field.confidence < minimum_confidence for field in fields):
-            raise OcrFailure(FailureCategory.LOW_CONFIDENCE)
-        return BusinessRegistrationFields(
+        issue_date = self._extract_field(tokens, self._LABELS["issue_date"], self._normalize_date)
+        fields = BusinessRegistrationFields(
             business_number=business_number,
             representative_name=representative_name,
             opening_date=opening_date,
+            issue_date=issue_date,
         )
+        fields = BusinessRegistrationFields(
+            **{
+                name: self._with_confidence_status(field, minimum_confidence)
+                for name, field in fields
+            }
+        )
+        failure_category = self._failure_category(
+            document_kind,
+            document_confidence,
+            fields,
+            minimum_confidence,
+            has_readable_tokens=any(token.text.strip() for token in tokens),
+        )
+        return BusinessRegistrationAnalysis(
+            detected_document_kind=document_kind,
+            document_kind_confidence=document_confidence,
+            fields=fields,
+            status=ExecutionStatus.SUCCEEDED if failure_category is None else ExecutionStatus.FAILED,
+            failure_category=failure_category,
+        )
+
+    def _detect_document_kind(self, tokens: list[OcrToken]) -> tuple[DetectedDocumentKind, float | None]:
+        ordered = sorted(tokens, key=lambda token: (token.top, token.left))
+        for phrase, kind in (
+            (self._CERTIFICATE_TITLE, DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE),
+            (self._CARD_TITLE, DetectedDocumentKind.BUSINESS_REGISTRATION_CARD),
+        ):
+            evidence = self._find_title_evidence(ordered, phrase)
+            if evidence:
+                return kind, min(token.confidence for token in evidence)
+        other_title_evidence = [token for token in ordered if self._looks_like_other_document_title(token.text)]
+        if other_title_evidence:
+            evidence = max(other_title_evidence, key=lambda token: token.confidence)
+            return DetectedDocumentKind.OTHER_DOCUMENT, evidence.confidence
+        return DetectedDocumentKind.UNDETERMINED, None
+
+    def _find_title_evidence(self, tokens: list[OcrToken], phrase: str) -> list[OcrToken]:
+        compact_phrase = self._compact(phrase)
+        for index, token in enumerate(tokens):
+            combined = ""
+            evidence: list[OcrToken] = []
+            base_height = max(token.bottom - token.top, 1)
+            for candidate in tokens[index : index + 4]:
+                if evidence and abs(candidate.center_y - evidence[0].center_y) > base_height * 1.5:
+                    break
+                combined += self._compact(candidate.text)
+                evidence.append(candidate)
+                if combined == compact_phrase:
+                    return evidence
+                if not compact_phrase.startswith(combined):
+                    break
+        return []
+
+    @classmethod
+    def _looks_like_other_document_title(cls, value: str) -> bool:
+        compact = cls._compact(value)
+        return any(marker in compact for marker in ("증명서", "증명", "확인서", "등록증"))
 
     def _extract_field(
         self,
@@ -52,26 +127,216 @@ class BusinessRegistrationExtractor:
         labels: tuple[str, ...],
         normalize: Callable[[str], str | None],
     ) -> ExtractedField:
-        labels_normalized = tuple(self._compact(label) for label in labels)
+        invalid_candidate: ExtractedField | None = None
         for label_token in sorted(tokens, key=lambda token: (token.top, token.left)):
-            compact_text = self._compact(label_token.text)
-            matched = next((label for label in labels_normalized if label in compact_text), None)
-            if matched is None:
+            if self._is_non_target_table_label(label_token.text):
                 continue
-            suffix = compact_text.split(matched, 1)[1].lstrip(":：")
-            if suffix:
-                normalized = normalize(suffix)
-                if normalized is not None:
-                    return ExtractedField(value=normalized, confidence=label_token.confidence)
-            for candidate in self._nearby_candidates(label_token, tokens):
-                if any(self._compact(label) in self._compact(candidate.text) for label in self._ALL_LABELS):
-                    continue
-                normalized = normalize(candidate.text)
-                if normalized is not None:
-                    return ExtractedField(
-                        value=normalized, confidence=min(label_token.confidence, candidate.confidence)
-                    )
-        raise OcrFailure(FailureCategory.REQUIRED_FIELD_MISSING)
+            matched, normalized_suffix, invalid_suffix = self._match_field_label(
+                label_token.text,
+                labels,
+                normalize,
+            )
+            if not matched:
+                continue
+            if normalized_suffix is not None:
+                return ExtractedField(
+                    value=normalized_suffix,
+                    confidence=label_token.confidence,
+                    status=FieldExtractionStatus.EXTRACTED,
+                )
+            if invalid_suffix:
+                invalid_candidate = ExtractedField(
+                    confidence=label_token.confidence,
+                    status=FieldExtractionStatus.INVALID_FORMAT,
+                )
+            candidate = self._nearest_value_candidate(label_token, tokens)
+            if candidate is None:
+                continue
+            value_token, same_row = candidate
+            normalized = normalize(value_token.text)
+            confidence = min(label_token.confidence, value_token.confidence)
+            if normalized is not None:
+                return ExtractedField(
+                    value=normalized,
+                    confidence=confidence,
+                    status=FieldExtractionStatus.EXTRACTED,
+                )
+            if same_row and invalid_candidate is None:
+                invalid_candidate = ExtractedField(
+                    confidence=confidence,
+                    status=FieldExtractionStatus.INVALID_FORMAT,
+                )
+        return invalid_candidate or ExtractedField(status=FieldExtractionStatus.MISSING)
+
+    @classmethod
+    def _field_boundaries(
+        cls,
+        current: OcrToken,
+        boundary_tokens: Iterable[OcrToken],
+    ) -> tuple[float | None, float | None]:
+        known_labels = list(boundary_tokens)
+        following_rows = [
+            token.top
+            for token in known_labels
+            if token.top > current.top
+        ]
+        height = max(current.bottom - current.top, 1)
+        following_columns = [
+            token.left
+            for token in known_labels
+            if token.left > current.left and abs(token.center_y - current.center_y) <= height * 1.5
+        ]
+        return min(following_rows, default=None), min(following_columns, default=None)
+
+    @classmethod
+    def _match_field_label(
+        cls,
+        value: str,
+        labels: tuple[str, ...],
+        normalize: Callable[[str], str | None],
+    ) -> tuple[bool, str | None, bool]:
+        compact = cls._compact(value)
+        for label in sorted((cls._compact(label) for label in labels), key=len, reverse=True):
+            if compact == label:
+                return True, None, False
+            if not compact.startswith(label):
+                continue
+            raw_suffix = compact[len(label) :]
+            if not raw_suffix.startswith((":", "：")):
+                continue
+            suffix = raw_suffix.lstrip(":：")
+            normalized = normalize(suffix) if suffix else None
+            if normalized is not None:
+                return True, normalized, False
+            return True, None, True
+        return False, None, False
+
+    @classmethod
+    def _is_target_table_label(cls, value: str) -> bool:
+        compact = cls._compact(value).strip(":：")
+        return compact in {cls._compact(label) for label in cls._ALL_LABELS}
+
+    @classmethod
+    def _is_non_target_table_label(cls, value: str) -> bool:
+        compact = cls._compact(value).strip(":：")
+        return compact in {cls._compact(label) for label in cls._NON_TARGET_TABLE_LABELS}
+
+    @classmethod
+    def _table_boundary_tokens(
+        cls,
+        current: OcrToken,
+        tokens: list[OcrToken],
+    ) -> list[OcrToken]:
+        current_height = max(current.bottom - current.top, 1)
+        boundaries: list[OcrToken] = []
+        for candidate in tokens:
+            if candidate is current:
+                continue
+            if cls._is_target_table_label(candidate.text):
+                boundaries.append(candidate)
+                continue
+            if not cls._is_non_target_table_label(candidate.text):
+                continue
+            candidate_height = max(candidate.bottom - candidate.top, 1)
+            right_neighbors = [
+                other
+                for other in tokens
+                if other is not candidate
+                and other.left >= candidate.right - candidate_height
+                and abs(other.center_y - candidate.center_y) <= candidate_height * 1.5
+            ]
+            nearest_right = min(right_neighbors, key=lambda other: other.left, default=None)
+            has_paired_value = (
+                nearest_right is not None
+                and not cls._is_target_table_label(nearest_right.text)
+                and not cls._is_non_target_table_label(nearest_right.text)
+            )
+            below_current = candidate.top >= current.bottom
+            independent_right_column = (
+                candidate.left >= current.right + current_height * 3
+                and abs(candidate.center_y - current.center_y) <= current_height * 1.5
+            )
+            if has_paired_value and (below_current or independent_right_column):
+                boundaries.append(candidate)
+        return boundaries
+
+    @classmethod
+    def _nearest_value_candidate(
+        cls,
+        label: OcrToken,
+        tokens: Iterable[OcrToken],
+    ) -> tuple[OcrToken, bool] | None:
+        """같은 셀 또는 바로 다음 행의 첫 후보만 현재 label에 귀속한다."""
+        token_list = list(tokens)
+        boundary_tokens = cls._table_boundary_tokens(label, token_list)
+        boundary_ids = {id(token) for token in boundary_tokens}
+        next_row_top, next_column_left = cls._field_boundaries(label, boundary_tokens)
+        candidates = [
+            candidate
+            for candidate in cls._nearby_candidates(label, token_list)
+            if id(candidate) not in boundary_ids
+            and candidate.center_y >= label.top
+            and (next_row_top is None or candidate.top < next_row_top)
+            and (next_column_left is None or candidate.left < next_column_left)
+        ]
+        height = max(label.bottom - label.top, 1)
+        same_row = [
+            candidate
+            for candidate in candidates
+            if abs(candidate.center_y - label.center_y) <= height * 1.5
+            and candidate.left >= label.right - height
+        ]
+        if same_row:
+            return min(same_row, key=lambda candidate: (candidate.left, candidate.top)), True
+
+        below = [candidate for candidate in candidates if candidate.top >= label.bottom]
+        if not below:
+            return None
+        nearest_top = min(candidate.top for candidate in below)
+        nearest_row = [
+            candidate
+            for candidate in below
+            if candidate.top - nearest_top <= height * 0.75
+        ]
+        if len(nearest_row) != 1:
+            return None
+        return nearest_row[0], False
+
+    @staticmethod
+    def _with_confidence_status(field: ExtractedField, minimum_confidence: float) -> ExtractedField:
+        if (
+            field.status is FieldExtractionStatus.EXTRACTED
+            and field.confidence is not None
+            and field.confidence < minimum_confidence
+        ):
+            return field.model_copy(update={"status": FieldExtractionStatus.LOW_CONFIDENCE})
+        return field
+
+    @staticmethod
+    def _failure_category(
+        document_kind: DetectedDocumentKind,
+        document_confidence: float | None,
+        fields: BusinessRegistrationFields,
+        minimum_confidence: float,
+        *,
+        has_readable_tokens: bool,
+    ) -> FailureCategory | None:
+        if not has_readable_tokens:
+            return FailureCategory.UNREADABLE
+        if document_kind is DetectedDocumentKind.UNDETERMINED:
+            return FailureCategory.DOCUMENT_TYPE_UNDETERMINED
+        if document_kind is not DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE:
+            return FailureCategory.DOCUMENT_TYPE_MISMATCH
+        statuses = {field.status for _, field in fields}
+        if FieldExtractionStatus.MISSING in statuses:
+            return FailureCategory.REQUIRED_FIELD_MISSING
+        if FieldExtractionStatus.INVALID_FORMAT in statuses:
+            return FailureCategory.INVALID_FIELD_FORMAT
+        if document_confidence is None or document_confidence < minimum_confidence:
+            return FailureCategory.LOW_CONFIDENCE
+        if FieldExtractionStatus.LOW_CONFIDENCE in statuses:
+            return FailureCategory.LOW_CONFIDENCE
+        return None
 
     @staticmethod
     def _nearby_candidates(label: OcrToken, tokens: Iterable[OcrToken]) -> list[OcrToken]:
