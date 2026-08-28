@@ -37,8 +37,8 @@ class CodexCliFieldCandidate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    value: str | None = Field(default=None, max_length=100, repr=False)
-    confidence: float | None = Field(default=None, ge=0, le=1)
+    value: str | None = Field(max_length=100, repr=False)
+    confidence: float | None = Field(ge=0, le=1)
 
     @model_validator(mode="after")
     def validate_candidate_pair(self) -> CodexCliFieldCandidate:
@@ -57,7 +57,7 @@ class CodexCliResult(BaseModel):
     document_readable: bool
     rotation_degrees: Literal[0, 90, 180, 270]
     document_kind: DetectedDocumentKind
-    document_kind_confidence: float | None = Field(default=None, ge=0, le=1)
+    document_kind_confidence: float | None = Field(ge=0, le=1)
     business_number: CodexCliFieldCandidate = Field(repr=False)
     representative_name: CodexCliFieldCandidate = Field(repr=False)
     opening_date: CodexCliFieldCandidate = Field(repr=False)
