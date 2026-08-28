@@ -52,9 +52,10 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 ## Delivery rules
 
 - 현재 범위는 Linear child의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
-- 다른 Mate repository는 계약 확인을 위한 read-only 접근만 허용한다. 수정과 실행은 해당 repository의 별도 Linear slice에서 수행한다.
+- 다른 Mate repository는 계약 확인을 위한 read-only 접근만 허용한다. 제품 수정과 실행은 해당 repository의 별도 Linear slice에서 수행한다. 단, inspect가 `UPDATE_REQUIRED`로 판정하고 final QC가 통과한 장기 문서는 현재 issue를 근거로 `../mate-docs/llms.md` 또는 `../mate-docs/docs/**`만 직접 갱신하며, 문서 commit과 PR은 `mate-docs`에 분리한다.
 - 현재 child 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
 - 구현 완료 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조한다.
 - 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
 - 사용자가 시작한 process나 container를 종료하지 않는다.
 - 사용자 설명은 실제 데이터 흐름과 한국어 의미를 먼저 전달하고, 내부 식별자는 뒤에 덧붙인다.
+- 장기 문서 갱신 여부는 inspect만 최종 판정한다. `../mate-docs/llms.md`와 `../mate-docs/docs/engineering/documentation.md`의 Wiki Update Check를 적용하며 기본값은 `NOT_REQUIRED`다.
