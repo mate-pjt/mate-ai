@@ -238,6 +238,14 @@ def test_candidate_and_result_repr_do_not_expose_extracted_values() -> None:
     assert "representative_name" not in repr(result)
 
 
+def test_codex_output_schema_requires_nullable_fields_instead_of_allowing_omission() -> None:
+    schema = CodexCliResult.model_json_schema()
+
+    assert set(schema["required"]) == set(schema["properties"])
+    candidate_schema = schema["$defs"]["CodexCliFieldCandidate"]
+    assert set(candidate_schema["required"]) == set(candidate_schema["properties"])
+
+
 @pytest.mark.parametrize(
     "result",
     [
