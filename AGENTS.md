@@ -18,6 +18,7 @@ PR slice는 독립적으로 merge, test, review, revert 가능한 최소 기능 
 .agents/bin/workflow test
 .agents/bin/workflow review
 .agents/bin/workflow inspect
+.agents/bin/workflow harness-maintenance
 ```
 
 Launcher가 출력한 workflow file, state, approval gate, validation 책임을 현재 실행 계약으로 사용한다. Workflow 시작과 재개 시 `.agents/bin/workflow check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 실행한다.
@@ -29,6 +30,7 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 - `test`: 실제 diff와 위험을 독립적으로 분석해 pytest 중심의 PR-slice test matrix를 작성·실행한다.
 - `review`: Python/FastAPI 정확성, 책임 응집도·분리, 모델 자원 경계, 보안, 테스트 검증 무결성을 독립 검토한다.
 - `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC, 개발자 인수 요약, commit·push·PR 승인 gate를 담당한다.
+- `harness-maintenance`: 사용자 승인 아래 `AGENTS.md`, `.agents/**`, `.github/workflows/harness-ci.yml`만 변경하며 제품 경로가 섞이면 실패한다.
 
 ## Runtime boundary
 
@@ -49,7 +51,7 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 
 ## Delivery rules
 
-- 현재 범위는 Linear child의 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
+- 현재 범위는 Linear child의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
 - 다른 Mate repository는 계약 확인을 위한 read-only 접근만 허용한다. 수정과 실행은 해당 repository의 별도 Linear slice에서 수행한다.
 - 현재 child 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
 - 구현 완료 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조한다.
