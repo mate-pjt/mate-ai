@@ -74,7 +74,12 @@ done
 
 expect_file_contains "$ROOT_DIR/AGENTS.md" "하나의 FastAPI application"
 expect_file_contains "$ROOT_DIR/AGENTS.md" "coding step"
+expect_file_contains "$ROOT_DIR/AGENTS.md" "harness-maintenance"
 expect_file_contains "$ROOT_DIR/AGENTS.md" "read-only"
+expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "goal"
+expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "실제 Linear"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "git diff --name-only"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "scope_violation"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve strategy"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve step"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "complete step"
@@ -121,10 +126,21 @@ expect_failure guard commit pr-2
 TEST_BRANCH_NAME="codex/MAT-999-mismatch"
 expect_failure inspect
 
+printf 'status: approved\nreadiness: ready\nactive_track: MAT-135-self-test\n' > "$PLAN_FILE"
+TEST_BRANCH_NAME="codex/MAT-135-missing-linear"
+expect_failure inspect
+
 TEST_BRANCH_NAME=""
 local_output="$(run_workflow design)"
 expect_contains "$local_output" "ai-service-architect"
 run_workflow guard edit implementation_plan.md >/dev/null
 expect_failure guard edit src/mate_ocr/app.py
+
+TEST_BRANCH_NAME=""
+run_workflow harness-maintenance >/dev/null
+run_workflow guard edit AGENTS.md .agents/workflows/inspect.md .github/workflows/harness-ci.yml >/dev/null
+expect_failure guard edit src/mate_ai/app.py
+run_workflow check >/dev/null
+run_workflow guard commit >/dev/null
 
 echo "Mate AI workflow self-test passed."
