@@ -115,8 +115,10 @@ def _readable_result(
         "document_kind": kind.value,
         "document_kind_confidence": kind_confidence,
         "business_number": _candidate("100-00-00009"),
+        "company_name": _candidate("주식회사 테스트"),
         "representative_name": _candidate("테스트대표"),
         "opening_date": _candidate("2020년 1월 1일"),
+        "business_address": _candidate("서울특별시 중구 세종대로 1"),
         "issue_date": _candidate("2026년 8월 20일"),
     }
 
@@ -140,8 +142,10 @@ def test_translates_minimal_candidates_to_common_analysis_without_leaking_enviro
     assert result.status is ExecutionStatus.SUCCEEDED
     assert result.detected_document_kind is DetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE
     assert result.fields.business_number.value == "1000000009"
+    assert result.fields.company_name.value == "주식회사 테스트"
     assert result.fields.representative_name.value == "테스트대표"
     assert result.fields.opening_date.value == "20200101"
+    assert result.fields.business_address.value == "서울특별시 중구 세종대로 1"
     assert result.fields.issue_date.value == "20260820"
     execution = runner.commands[1]
     assert "--ephemeral" in execution
@@ -190,14 +194,15 @@ def test_candidate_confidence_is_preserved_as_bounded_evidence_and_low_score_fai
     assert result.fields.issue_date.status is FieldExtractionStatus.LOW_CONFIDENCE
 
 
-def test_missing_candidate_becomes_common_missing_state_without_provider_failure() -> None:
+@pytest.mark.parametrize("field_name", ["company_name", "business_address", "issue_date"])
+def test_missing_candidate_becomes_common_missing_state_without_provider_failure(field_name: str) -> None:
     raw = _readable_result()
-    raw["issue_date"] = _candidate(None, None)
+    raw[field_name] = _candidate(None, None)
 
     result = _recognize_and_analyze(raw)
 
     assert result.failure_category is FailureCategory.REQUIRED_FIELD_MISSING
-    assert result.fields.issue_date.status is FieldExtractionStatus.MISSING
+    assert getattr(result.fields, field_name).status is FieldExtractionStatus.MISSING
 
 
 def test_undetermined_kind_does_not_synthesize_a_canonical_title() -> None:
@@ -216,8 +221,10 @@ def test_unreadable_result_without_candidates_becomes_common_unreadable() -> Non
         "document_kind": DetectedDocumentKind.UNDETERMINED.value,
         "document_kind_confidence": None,
         "business_number": _candidate(None, None),
+        "company_name": _candidate(None, None),
         "representative_name": _candidate(None, None),
         "opening_date": _candidate(None, None),
+        "business_address": _candidate(None, None),
         "issue_date": _candidate(None, None),
     }
 
@@ -227,15 +234,15 @@ def test_unreadable_result_without_candidates_becomes_common_unreadable() -> Non
 
 
 def test_candidate_and_result_repr_do_not_expose_extracted_values() -> None:
-    sensitive_name = "민감대표자값"
-    candidate = CodexCliFieldCandidate(value=sensitive_name, confidence=0.95)
+    sensitive_value = "민감회사주소값"
+    candidate = CodexCliFieldCandidate(value=sensitive_value, confidence=0.95)
     raw = _readable_result()
-    raw["representative_name"] = _candidate(sensitive_name)
+    raw["business_address"] = _candidate(sensitive_value)
     result = CodexCliResult.model_validate(raw)
 
-    assert sensitive_name not in repr(candidate)
-    assert sensitive_name not in repr(result)
-    assert "representative_name" not in repr(result)
+    assert sensitive_value not in repr(candidate)
+    assert sensitive_value not in repr(result)
+    assert "business_address" not in repr(result)
 
 
 def test_codex_output_schema_requires_nullable_fields_instead_of_allowing_omission() -> None:

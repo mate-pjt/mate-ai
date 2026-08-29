@@ -60,18 +60,32 @@ def document_result(title: str, *, issue_date_score: float = 0.95) -> list[dict[
         "20200101",
         "발급일",
         "20260820",
+        "상호(법인명)",
+        "주식회사 테스트",
+        "사업장 소재지",
+        "서울특별시 중구 세종대로 1",
     ]
     scores = [0.95] * len(texts)
-    scores[-1] = issue_date_score
+    scores[8] = issue_date_score
+    positions = (
+        (0, 0, 100),
+        (0, 40, 100),
+        (130, 40, 100),
+        (0, 80, 100),
+        (130, 80, 100),
+        (0, 120, 100),
+        (130, 120, 100),
+        (0, 160, 100),
+        (130, 160, 100),
+        (0, 200, 100),
+        (130, 200, 160),
+        (0, 240, 100),
+        (130, 240, 260),
+    )
     polygons = [
-        [[left, top], [left + 100, top], [left + 100, top + 20], [left, top + 20]]
-        for top in (0, 40, 40, 80, 80, 120, 120, 160, 160)
-        for left in (0,)
+        [[left, top], [left + width, top], [left + width, top + 20], [left, top + 20]]
+        for left, top, width in positions
     ]
-    polygons[2] = [[130, 40], [230, 40], [230, 60], [130, 60]]
-    polygons[4] = [[130, 80], [230, 80], [230, 100], [130, 100]]
-    polygons[6] = [[130, 120], [230, 120], [230, 140], [130, 140]]
-    polygons[8] = [[130, 160], [230, 160], [230, 180], [130, 180]]
     return [{"rec_texts": texts, "rec_scores": scores, "rec_polys": polygons}]
 
 
@@ -136,6 +150,8 @@ def test_official_tokens_use_the_same_common_document_contract(
     assert result.detected_document_kind is kind
     assert result.status is status
     assert result.failure_category is category
+    assert result.fields.company_name.value == "주식회사 테스트"
+    assert result.fields.business_address.value == "서울특별시 중구 세종대로 1"
 
 
 def test_vendor_score_is_bounded_evidence_and_low_field_score_cannot_succeed(
@@ -150,6 +166,20 @@ def test_vendor_score_is_bounded_evidence_and_low_field_score_cannot_succeed(
     assert result.fields.issue_date.value == "20260820"
     assert result.fields.issue_date.confidence == 0.79
     assert result.fields.issue_date.status is FieldExtractionStatus.LOW_CONFIDENCE
+
+
+def test_low_business_address_vendor_score_cannot_succeed(monkeypatch: pytest.MonkeyPatch) -> None:
+    vendor_result = document_result("사업자등록증명")
+    vendor_result[0]["rec_scores"][12] = 0.79
+    engine, _, _ = engine_with(monkeypatch, vendor_result)
+    engine.load()
+
+    result = BusinessRegistrationExtractor().extract(engine.recognize(Image.new("RGB", (300, 300))), 0.8)
+
+    assert result.failure_category is FailureCategory.LOW_CONFIDENCE
+    assert result.fields.business_address.value == "서울특별시 중구 세종대로 1"
+    assert result.fields.business_address.confidence == 0.79
+    assert result.fields.business_address.status is FieldExtractionStatus.LOW_CONFIDENCE
 
 
 @pytest.mark.parametrize(

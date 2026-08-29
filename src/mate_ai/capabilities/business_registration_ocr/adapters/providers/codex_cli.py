@@ -26,9 +26,11 @@ EXIF 보정 뒤에도 내용이 90도, 180도 또는 270도 돌아가 있으면 
 문서 제목과 내용을 읽을 수 없다면 document_readable을 false로 두고 모든 후보를 null로 반환하세요.
 읽을 수 있다면 사업자등록증명, 사업자등록증, 다른 문서, 판독 미확정을 정확히 구분하세요.
 사업자등록증명은 사업자등록증보다 긴 정확 명칭임을 주의하세요.
-사업자등록번호, 대표자명, 개업연월일, 발급일 후보와 각 후보를 읽은 confidence만 반환하세요.
+사업자등록번호, 회사명(상호·법인명), 대표자명, 개업연월일 후보를 반환하세요.
+사업장 주소와 발급일 후보도 반환하고, 모든 후보에는 값을 읽은 confidence만 포함하세요.
+사업장 주소는 기본주소와 상세주소로 나누지 말고 증명서에 적힌 전체 문구를 한 줄로 반환하세요.
 누락된 값은 value와 confidence를 모두 null로 두고 값을 추측하지 마세요.
-주민등록번호, 주소, 발급기관, 다른 문구와 전체 OCR text는 반환하지 마세요.
+주민등록번호, 발급기관, 다른 문구와 전체 OCR text는 반환하지 마세요.
 """
 
 
@@ -37,7 +39,7 @@ class CodexCliFieldCandidate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    value: str | None = Field(max_length=100, repr=False)
+    value: str | None = Field(max_length=500, repr=False)
     confidence: float | None = Field(ge=0, le=1)
 
     @model_validator(mode="after")
@@ -59,13 +61,22 @@ class CodexCliResult(BaseModel):
     document_kind: DetectedDocumentKind
     document_kind_confidence: float | None = Field(ge=0, le=1)
     business_number: CodexCliFieldCandidate = Field(repr=False)
+    company_name: CodexCliFieldCandidate = Field(repr=False)
     representative_name: CodexCliFieldCandidate = Field(repr=False)
     opening_date: CodexCliFieldCandidate = Field(repr=False)
+    business_address: CodexCliFieldCandidate = Field(repr=False)
     issue_date: CodexCliFieldCandidate = Field(repr=False)
 
     @model_validator(mode="after")
     def validate_readability_and_kind(self) -> CodexCliResult:
-        candidates = (self.business_number, self.representative_name, self.opening_date, self.issue_date)
+        candidates = (
+            self.business_number,
+            self.company_name,
+            self.representative_name,
+            self.opening_date,
+            self.business_address,
+            self.issue_date,
+        )
         if not self.document_readable:
             if self.document_kind is not DetectedDocumentKind.UNDETERMINED:
                 raise ValueError("판독 불가 결과는 문서 종류를 확정할 수 없습니다")
@@ -300,8 +311,10 @@ class CodexCliBusinessRegistrationOcrEngine:
             )
         fields = (
             ("사업자등록번호", result.business_number),
+            ("상호(법인명)", result.company_name),
             ("대표자", result.representative_name),
             ("개업연월일", result.opening_date),
+            ("사업장 소재지", result.business_address),
             ("발급일", result.issue_date),
         )
         for row, (label, candidate) in enumerate(fields, start=1):

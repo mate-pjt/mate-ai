@@ -501,6 +501,19 @@ async def test_document_failure_keeps_healthy_worker() -> None:
 
 
 @pytest.mark.asyncio
+async def test_success_wire_contains_company_name_and_unsplit_business_address() -> None:
+    service = OcrExecutionService(worker_settings(), FixedDownloader(png_bytes()), FixedWorker(successful_tokens()))
+
+    result = await service.execute(request(39))
+    payload = result.model_dump(mode="json", by_alias=True)
+
+    assert result.status is ExecutionStatus.SUCCEEDED
+    assert payload["fields"]["companyName"]["value"] == "주식회사 테스트"
+    assert payload["fields"]["businessAddress"]["value"] == "서울특별시 중구 세종대로 1"
+    assert "baseAddress" not in payload["fields"]
+
+
+@pytest.mark.asyncio
 async def test_content_failure_preserves_partial_result_and_keeps_worker() -> None:
     context = multiprocessing.get_context("spawn")
     settings = worker_settings()
@@ -543,13 +556,29 @@ async def test_content_failure_digest_ignores_duration_but_includes_partial_resu
             "issue_date": result.fields.issue_date.model_copy(update={"value": "20260821"}),
         }
     )
+    changed_company_fields = result.fields.model_copy(
+        update={
+            "company_name": result.fields.company_name.model_copy(update={"value": "주식회사 변경"}),
+        }
+    )
+    changed_address_fields = result.fields.model_copy(
+        update={
+            "business_address": result.fields.business_address.model_copy(
+                update={"value": "서울특별시 중구 세종대로 2"}
+            ),
+        }
+    )
     different_partial_result = result.model_copy(update={"fields": changed_fields})
+    different_company_result = result.model_copy(update={"fields": changed_company_fields})
+    different_address_result = result.model_copy(update={"fields": changed_address_fields})
 
     assert result.status is ExecutionStatus.FAILED
     assert result.result_digest is not None
     assert OcrExecutionService._result_digest(result) == OcrExecutionService._result_digest(different_duration)
     assert result.result_digest == OcrExecutionService._result_digest(different_duration)
     assert result.result_digest != OcrExecutionService._result_digest(different_partial_result)
+    assert result.result_digest != OcrExecutionService._result_digest(different_company_result)
+    assert result.result_digest != OcrExecutionService._result_digest(different_address_result)
 
 
 @pytest.mark.asyncio
@@ -846,6 +875,10 @@ def successful_tokens() -> list[OcrToken]:
         OcrToken(text="2026-08-13", confidence=0.95, left=130, top=120, right=230, bottom=140),
         OcrToken(text="발급일", confidence=0.95, left=0, top=160, right=100, bottom=180),
         OcrToken(text="2026-08-20", confidence=0.95, left=130, top=160, right=230, bottom=180),
+        OcrToken(text="상호(법인명)", confidence=0.95, left=0, top=200, right=100, bottom=220),
+        OcrToken(text="주식회사 테스트", confidence=0.95, left=130, top=200, right=290, bottom=220),
+        OcrToken(text="사업장 소재지", confidence=0.95, left=0, top=240, right=100, bottom=260),
+        OcrToken(text="서울특별시 중구 세종대로 1", confidence=0.95, left=130, top=240, right=390, bottom=260),
     ]
 
 
@@ -857,7 +890,15 @@ def card_tokens() -> list[OcrToken]:
 
 def low_confidence_tokens() -> list[OcrToken]:
     tokens = successful_tokens()
-    tokens[-1] = OcrToken(text="2026-08-20", confidence=0.79, left=130, top=160, right=230, bottom=180)
+    issue_date_index = next(index for index, item in enumerate(tokens) if item.text == "2026-08-20")
+    tokens[issue_date_index] = OcrToken(
+        text="2026-08-20",
+        confidence=0.79,
+        left=130,
+        top=160,
+        right=230,
+        bottom=180,
+    )
     return tokens
 
 
