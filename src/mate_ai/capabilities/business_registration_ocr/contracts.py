@@ -119,8 +119,10 @@ class ExtractedField(ContractModel):
 
 class BusinessRegistrationFields(ContractModel):
     business_number: ExtractedField
+    company_name: ExtractedField
     representative_name: ExtractedField
     opening_date: ExtractedField
+    business_address: ExtractedField
     issue_date: ExtractedField
 
 

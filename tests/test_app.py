@@ -34,6 +34,17 @@ class FakeEngine:
             OcrToken(text="2026-08-12", confidence=0.95, left=130, top=120, right=230, bottom=140),
             OcrToken(text="발급일", confidence=0.95, left=0, top=160, right=100, bottom=180),
             OcrToken(text="2026-08-20", confidence=0.95, left=130, top=160, right=230, bottom=180),
+            OcrToken(text="상호(법인명)", confidence=0.95, left=0, top=200, right=100, bottom=220),
+            OcrToken(text="주식회사 테스트", confidence=0.95, left=130, top=200, right=290, bottom=220),
+            OcrToken(text="사업장 소재지", confidence=0.95, left=0, top=240, right=100, bottom=260),
+            OcrToken(
+                text="서울특별시 중구 세종대로 1",
+                confidence=0.95,
+                left=130,
+                top=240,
+                right=390,
+                bottom=260,
+            ),
         ]
 
 
@@ -125,8 +136,14 @@ def test_internal_auth_success_contract_and_readiness(settings, png_bytes: bytes
             "documentKindConfidence": 0.95,
             "fields": {
                 "businessNumber": {"value": "1000000009", "confidence": 0.95, "status": "EXTRACTED"},
+                "companyName": {"value": "주식회사 테스트", "confidence": 0.95, "status": "EXTRACTED"},
                 "representativeName": {"value": "테스트", "confidence": 0.95, "status": "EXTRACTED"},
                 "openingDate": {"value": "20260812", "confidence": 0.95, "status": "EXTRACTED"},
+                "businessAddress": {
+                    "value": "서울특별시 중구 세종대로 1",
+                    "confidence": 0.95,
+                    "status": "EXTRACTED",
+                },
                 "issueDate": {"value": "20260820", "confidence": 0.95, "status": "EXTRACTED"},
             },
             "failureCategory": None,
