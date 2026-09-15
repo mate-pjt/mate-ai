@@ -1,4 +1,4 @@
-FROM python:3.11.14-slim-bookworm@sha256:65a93d69fa75478d554f4ad27c85c1e69fa184956261b4301ebaf6dbb0a3543d
+FROM python:3.11.14-slim-bookworm@sha256:65a93d69fa75478d554f4ad27c85c1e69fa184956261b4301ebaf6dbb0a3543d AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -17,9 +17,37 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN python -m pip install --no-cache-dir '.[paddle]' \
-    && python -c "from paddleocr import PaddleOCR; PaddleOCR(lang='korean', ocr_version='PP-OCRv5', use_doc_orientation_classify=True, use_doc_unwarping=False, use_textline_orientation=True)" \
-    && chown -R 10001:10001 /models
+RUN python -m pip install --no-cache-dir '.[paddle]'
+
+# 두 Paddle 배포판은 같은 모듈을 제공하므로 서로 다른 stage에만 설치한다.
+FROM base AS model-builder
+RUN python -m pip install --no-cache-dir paddlepaddle==3.3.1 \
+    && python -m pip check
+COPY scripts/download_paddle_models.py ./scripts/download_paddle_models.py
+RUN python scripts/download_paddle_models.py
+
+FROM base AS runtime
+ENV MATE_OCR_PROVIDER=paddle \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+RUN python -m pip install --no-cache-dir paddlepaddle-gpu==3.3.1 \
+        --index-url https://www.paddlepaddle.org.cn/packages/stable/cu126/ \
+    && python -m pip check
+# GPU import/초기화는 하지 않고 설치 메타데이터만 검사하므로 빌드에는 GPU가 필요 없다.
+RUN python - <<'PY'
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    version("paddlepaddle")
+except PackageNotFoundError:
+    pass
+else:
+    raise RuntimeError("CPU Paddle distribution must not be installed in the GPU image")
+if version("paddlepaddle-gpu") != "3.3.1":
+    raise RuntimeError("Unexpected GPU Paddle version")
+PY
+
+# CPU 실행 캐시와 Python 패키지를 제외하고 모델 산출물만 전달한다.
+COPY --from=model-builder --chown=10001:10001 /models/official_models/ /models/official_models/
 
 USER 10001:10001
 EXPOSE 8000

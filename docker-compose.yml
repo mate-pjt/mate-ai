@@ -33,6 +33,13 @@ services:
     pids_limit: 256
     cpus: 4.0
     mem_limit: 6g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: unless-stopped
 
 volumes:
