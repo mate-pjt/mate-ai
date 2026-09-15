@@ -1,0 +1,42 @@
+name: mate-ai-gpu
+
+services:
+  ai:
+    platform: linux/amd64
+    image: ${MATE_OCR_IMAGE:?MATE_OCR_IMAGE is required}
+    ports:
+      - "127.0.0.1:8100:8000"
+    environment:
+      MATE_OCR_ENVIRONMENT: test
+      MATE_OCR_PROVIDER: paddle
+      MATE_OCR_INTERNAL_TOKEN: ${MATE_OCR_INTERNAL_TOKEN:?MATE_OCR_INTERNAL_TOKEN is required}
+      MATE_OCR_DOWNLOAD_ALLOWED_HOSTS: ${MATE_OCR_DOWNLOAD_ALLOWED_HOSTS:?MATE_OCR_DOWNLOAD_ALLOWED_HOSTS is required}
+      MATE_OCR_ALLOW_HTTP_DOWNLOAD: "false"
+      MATE_OCR_MINIMUM_CONFIDENCE: ${MATE_OCR_MINIMUM_CONFIDENCE:?MATE_OCR_MINIMUM_CONFIDENCE is required}
+      PADDLE_PDX_CACHE_HOME: /models
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    volumes:
+      - gpu-models:/models
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    cpus: 4.0
+    # 호스트 RAM 제한이며 VRAM 사용량의 상한을 보장하지 않는다.
+    mem_limit: 6g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  gpu-models:
