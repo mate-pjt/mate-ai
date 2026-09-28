@@ -87,6 +87,44 @@ MATE_OCR_RUN_PADDLE_SMOKE=1 python -m pytest -m paddle_smoke
 
 토큰, presigned URL, checksum, OCR text와 추출한 사업자 정보는 로그에 기록하지 않는다.
 
+## Main CI/CD
+
+`CI` workflow는 모든 PR과 `main` push에서 일반 pytest/Ruff와 두 Compose 구성을 검사한다.
+PR에서는 Paddle 모델 다운로드, 이미지 게시, VM 연결을 하지 않는다. CI 전용 계약 검사는 다음과 같다.
+
+```bash
+.venv/bin/python -m pip install --require-hashes -r ops/requirements-ci.txt
+.venv/bin/python -m unittest discover -s ops/tests -p 'test_*.py' -v
+actionlint -shellcheck= -config-file ops/ci/actionlint.yaml .github/workflows/ci.yml
+```
+
+원본 `mate-pjt/mate-ai`의 `main` push만 검증 성공 후 기존 Dockerfile의 `runtime` target을
+Linux amd64 이미지로 GHCR에 게시한다. 이 main 단계는 모델 다운로드와 CPU build stage를 수행하지만
+GPU 추론 검증을 대신하지 않는다. 처음 게시할 때 hosted runner 디스크 여유와 120분 제한 내 완료 여부를
+확인해야 한다. 기존 이미지의 약4.5GB 크기·약64분 빌드 기록은 hosted runner 성공 증거가 아니다.
+
+검증된 commit의 Dockerfile, `.dockerignore`, package metadata, Python source와 모델 준비 script만
+별도 artifact로 전달한다. `.env`·인증 파일·untracked 파일은 포함하지 않는다. 게시 job은 verify가 반환한
+artifact ID로만 내려받고 commit/run/검증 attempt, 정확한 파일 목록과 내용을 다시 확인한 뒤 빌드한다.
+실패 job만 재실행하더라도 원래 verify attempt를 사용한다. artifact 보존기간(3일)이 지났다면 전체 CI를 재실행한다.
+로컬 Docker build도 같은 입력만 보내도록 `.dockerignore`를 파일별 allowlist로 관리한다.
+Python source 파일을 추가할 때 이 목록도 갱신해야 하며, 누락은 CI 계약 검사에서 실패한다.
+
+이미지에는 source/revision label과 추적용 commit/run tag를 붙인다. 배포에는 tag를 쓰지 않고 build action이
+반환한 `ghcr.io/mate-pjt/mate-ai@sha256:<64자리 소문자 hex>`만 전달한다.
+
+배포는 저장소 변수 `MATE_AI_DEPLOY_ENABLED`가 `true`인 경우에만 활성화된다. **설정하지 않으면 꺼져 있다.**
+`mate-ai-deploy` 전용 runner는 checkout/build/Docker 접근 없이 다음 root 소유 명령만 호출한다.
+
+```text
+sudo -n -- /usr/local/sbin/mate-deploy-ai <digest-ref>
+```
+
+진행 중인 main 실행과 공유 AI 배포는 새 push로 취소하지 않으며 배포 실패 종료 코드를 그대로 반영한다.
+수동 취소·timeout·host 장애 복구, GPU 예열/readiness, 기존 이미지 rollback, 모델 volume 수명과
+test/prod 공유 token·허용 S3 host는 **MAT-243의 VM 배포 계약**이다. 해당 준비와 첫 배포 검증 전에는
+활성화 변수를 켜지 않는다. 현재 CI 연결의 로컬 테스트 통과를 실제 게시·GPU smoke·VM 준비 완료로 간주하지 않는다.
+
 ## GPU image
 
 `paddle` extra는 OCR/PaddleX 공통 의존성만 설치한다. CPU와 GPU 배포판은 모두 `paddle` 모듈을 제공하므로
