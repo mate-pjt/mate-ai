@@ -1,6 +1,6 @@
 ---
 name: to-issues
-description: Convert approved AI design into repository-scoped Linear PR slices.
+description: Convert approved AI design into repository-scoped Plane issues.
 ---
 
 # To issues
