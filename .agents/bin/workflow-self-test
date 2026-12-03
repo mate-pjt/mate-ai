@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# 기존 harness-ci.yml이 이 이름을 부르므로 남겨 둔 얇은 진입점이다. 실제 검사 목록은 harness-check가 갖는다.
-set -euo pipefail
-exec bash "$(dirname "$0")/harness-check"
