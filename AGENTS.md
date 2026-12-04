@@ -16,6 +16,12 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 - 코드 식별자, 명령어, 경로, 로그·오류 원문, 외부 고유명사, commit 접두사(`feat:`, `fix:` 등)는 원문 그대로 둔다.
 - 영어로 된 플레이북(pstack 등)이나 도구 출력을 따를 때도 산출물은 한국어로 쓴다.
 
+## 기록 위치
+
+- API 계약(요청·응답·오류)은 백엔드 Swagger(`mate-backend`의 `swagger-readonly/app.json`)에 있다. 화면과 클라이언트는 이 계약을 따른다.
+- 이슈와 진행 상황, 작업 근거(시나리오·결과·증거 링크)는 Plane에 남긴다.
+- `mate-docs`는 도메인 의미, 시스템 구조, 결정 이유(ADR)처럼 오래 가는 지식만 다룬다. API가 바뀌었다는 이유만으로 고치지 않고, 변경 때문에 기존 문서·ADR의 설명이 실제와 달라질 때만 그 부분을 고친다. 고칠 문서는 `../mate-docs/llms.md`에서 찾고, `mate-docs` 저장소의 별도 PR로 고친다.
+
 ## PR 크기
 
 사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
@@ -88,7 +94,6 @@ PR마다 사용자가 확인할 수 있는 증거를 남긴다. 이 저장소는
 - 다른 Mate 저장소는 계약 확인에 필요한 파일만 읽는다. `mate-frontend`는 수정하지 않는다.
 - 현재 작업 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다. 사용자가 시작한 process나 container를 종료하지 않는다.
 - 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 기록하지 않는다.
-- 장기 문서 갱신이 필요하면 `../mate-docs/llms.md`에서 관련 문서를 찾아 `mate-docs` 저장소의 별도 PR로 갱신한다. 기본은 갱신하지 않음이다.
 - branch와 PR 제목에는 Plane key(`MATEP-n`) 또는 task key를 넣는다. PR 본문에는 Plane 이슈 링크를 넣는다.
 - 사용자에게 하는 설명은 결과와 전후 변화를 먼저, 실제 데이터 흐름과 근거를 그다음에 쓴다(`.agents/docs/user-explanation.md`).
 
