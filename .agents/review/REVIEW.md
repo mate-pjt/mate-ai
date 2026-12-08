@@ -54,7 +54,3 @@ Backend가 작업 상태·재시도·권한·결과 저장을 맡는다. **main 
 
 - `paddle_smoke`·이미지 빌드를 PR에서 돌리지 않은 것(규칙상 비용을 알리고 승인 뒤 실행, 04_runtime_resources.md).
 - CI가 강제하는 것: `ruff check .`, `pytest -m "not paddle_smoke"`, `harness-check`, `guard commit`.
-
-## 렌즈
-
-2차 상세 점검: `lenses/model-provider-data.md`.
