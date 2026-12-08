@@ -6,7 +6,6 @@
 - 규칙 파일: AGENTS.md "반복 실수" 표의 "로그에 민감정보 금지, endpoint·service·adapter·worker 책임 분리 — 없음(판단 필요) — AI 리뷰" 행, "프로젝트 규칙",
   .agents/rules/01_architecture.md, 02_api_contract.md, 03_security.md, 04_runtime_resources.md, 05_testing.md, 07_code_comments.md.
 - 위험도: main PR은 High(계획 Q4, risk-default.yml repos 항목).
-- 자세한 표: agent-briefs/2026-12-01-jisung-api/plans/review-drafts/findings-mate-ai.md
 -->
 # mate-ai 리뷰 기준
 
