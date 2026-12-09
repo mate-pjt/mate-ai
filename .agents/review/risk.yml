@@ -1,0 +1,13 @@
+# mate-ai 위험도 규칙(초안). agent-tools 기본 규칙에 더한다. 기본 High 규칙은 끌 수 없다.
+# 근거: .agents/rules/03_security.md(내부 token, download allowlist, 개인정보 비노출), AGENTS.md "프로젝트 규칙"(배포 이미지만 Paddle 모델 소유),
+#       계획 Q4(main PR = High, 기본 규칙 repos 항목에 이미 있음). mine-findings 3건은 하네스뿐이라 경로 근거는 규칙과 코드에서 뽑았다.
+version: 1
+
+# ---- High (사람이 merge)
+auth: ["src/mate_ai/shared/http/auth.py", "src/mate_ai/**/adapters/downloader.py"]
+infra: ["ops/**", "scripts/download_paddle_models.py"]   # Dockerfile·docker-compose*.yml은 기본 규칙에 있다
+prod_deploy_bases: [main]
+
+# ---- Medium (자동 merge, 이유 표시)
+product: ["src/**"]
+test: ["tests/**", "ops/tests/**"]
