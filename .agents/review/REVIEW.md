@@ -30,7 +30,7 @@ Backend가 작업 상태·재시도·권한·결과 저장을 맡는다. **main 
 - 무거운 모델을 요청마다 적재하지 않는가. lifecycle 소유자(worker/supervisor)가 분명한가.
 - timeout·취소 뒤 child process, 임시 파일, 이미지, HTTP 응답을 정리하는가.
 - 한 번의 실패가 다음 실행의 모델 상태를 오염시키지 않는가. readiness가 실제 모델 사용 가능성과 맞고 liveness와 구분되는가.
-- 요청 timeout ≥ 다운로드 + 처리 timeout 관계가 유지되는가(`request_timeout_seconds`, `download_timeout_seconds`, `processing_timeout_seconds`).
+- timeout 관계가 유지되는가: 다운로드(`download_timeout_seconds`)와 처리(`processing_timeout_seconds`)가 각각 전체 요청(`request_timeout_seconds`)보다 짧고, Codex CLI(`codex_cli_timeout_seconds`)가 처리보다 짧으며, 기본 요청 timeout이 Backend read timeout 30초보다 짧은가(`settings.py` 검증, `tests/test_settings.py`).
 
 ## 4. API 계약 (02_api_contract.md)
 
@@ -53,4 +53,5 @@ Backend가 작업 상태·재시도·권한·결과 저장을 맡는다. **main 
 ## 지적하지 않는다
 
 - `paddle_smoke`·이미지 빌드를 PR에서 돌리지 않은 것(규칙상 비용을 알리고 승인 뒤 실행, 04_runtime_resources.md).
-- CI가 강제하는 것: `ruff check .`, `pytest -m "not paddle_smoke"`, `harness-check`, `guard commit`.
+- CI가 강제하는 것: `ruff check .`, `pytest -m "not paddle_smoke"`, `harness-check`.
+  (커밋 전 로컬 `guard commit`의 PR 크기·branch key·화면 증거 검사는 CI에서 돌지 않는다. 어긋나면 지적한다.)

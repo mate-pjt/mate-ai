@@ -8,7 +8,7 @@ triggers:
   paths: ["src/mate_ai/**/adapters/**", "src/mate_ai/**/worker/**", "src/mate_ai/**/processing/**", "src/mate_ai/settings.py",
           "scripts/download_paddle_models.py", "Dockerfile", "docker-compose*.yml"]
   added_lines: ["_PROMPT", "--model", "model_version", "codex", "paddle", "PP-OCR", "timeout", "subprocess", "tempfile",
-                "logger\.", "log\.", "print\(", "download_allowed_hosts", "allow_http", "max_download_bytes", "minimum_confidence"]
+                "logger\.", "LOGGER\.", "logging\.", "log\.", "print\(", "download_allowed_hosts", "allow_http", "max_download_bytes", "minimum_confidence"]
 ---
 ## 고르는 기준
 
