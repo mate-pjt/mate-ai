@@ -26,7 +26,9 @@ triggers:
 - 외부 provider로 보내는 데이터: 이미지·지시문 외에 개인정보·내부 식별자를 더 보내지 않는가. CLI 옵션이 사용자 설정·저장소 규칙을 읽지 않게 격리돼 있는가(`--ephemeral`, `--ignore-user-config` 등).
 - 비용·지연: timeout·재시도·이미지 크기(dpi, 최대 픽셀) 상한이 늘었으면 요청 timeout 안에 끝나는가. 한 요청이 여러 번 모델을 부르지 않는가.
 - 자원: timeout·취소·예외 뒤 child process, 임시 파일, 이미지 메모리가 정리되는가. 실패한 실행이 다음 실행의 모델 상태를 바꾸지 않는가.
-- 비노출: token, presigned URL, checksum, 원본, OCR 텍스트, 추출 개인정보가 로그·예외·응답·fixture에 없는가.
+- 비노출: token, presigned URL, checksum, 원본, OCR 텍스트, 추출 개인정보가 로그·예외·fixture에 없는가.
+  Backend로 돌려주는 OCR 결과(`OcrExecutionResponse`)는 계약에 있는 필드(`sha256`, 성공 시 `fields`의 판독값 등)만 담고, 계약에 없는 원문·OCR 텍스트·개인정보를 더 싣지 않는가.
+  계약 필드가 `repr`·로그로 새지 않는가(`repr=False`).
 - 다운로드 경계: allowlist·redirect·크기·checksum 검사를 지나지 않는 새 경로가 없는가.
 - 테스트: 실제 네트워크·모델 없이 fake로 timeout, 잘못된 출력(schema 불일치), 프로세스 정리, 비노출을 확인하는가.
 
